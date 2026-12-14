@@ -10,6 +10,7 @@ const JPEG_QUALITY = 0.6;       // 与后端契约一致
 const W = 640, H = 480;         // 480p 目标尺寸
 const CARD_MAX = 5;             // 结果卡片上限
 const FRAME_TIMEOUT_MS = 400;   // 超过该时长无新帧 → 判定连接卡住
+const REFINE_KEY_STORE = 'refine_key';  // LLM key 只存本会话
 
 // ---- DOM ----
 const $ = id => document.getElementById(id);
@@ -26,10 +27,18 @@ const lampConn   = $('lamp-conn');
 const lampRecog  = $('lamp-recog');
 const lampConf   = $('lamp-conf');
 const wordList   = $('word-list');
+const sentenceList = $('sentence-list');
+const btnModeSentence = $('mode-sentence');
+const btnModeStatic   = $('mode-static');
+const sentHint   = $('sent-hint');
+const backHint   = $('back-hint');
+const refineToggle = $('refine-toggle');
+const refineKey  = $('refine-key');
 const footWs     = $('foot-ws');
 const footSent   = $('foot-sent');
 const footRecv   = $('foot-recv');
 const footDrop   = $('foot-drop');
+const footSentence = $('foot-sentence');
 
 // ---- 状态 ----
 let ws = null;
@@ -38,6 +47,9 @@ let lastFrameTs = 0;
 let sentCount = 0;
 let recvCount = 0;
 let dropCount = 0;
+let sentenceCount = 0;
+let mode = 'sentence';     // 'sentence' 整句 | 'static' 静态词
+let refineOn = false;      // LLM 文本修正开关
 let lastWord = '';         // 防抖：同词不重复入卡
 let lastWordTs = 0;
 
@@ -104,6 +116,39 @@ function sendFrame() {
   renderStats();
 }
 
+// ---- 模式 / LLM 修正上行 ----
+// WS 未打开时静默丢弃：模式与配置在 onopen 里补发，避免重连后退回服务端默认
+function sendMsg(obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify(obj));
+  } catch (err) {
+    // 发送失败通常意味着连接已断，交给 onclose 统一处理
+  }
+}
+
+function sendConfig(refine) {
+  sendMsg({ type: 'config', refine: refine, api_key: refine ? refineKey.value.trim() : '' });
+}
+
+function switchMode(next) {
+  mode = next;
+  const isSentence = next === 'sentence';
+  btnModeSentence.classList.toggle('active', isSentence);
+  btnModeStatic.classList.toggle('active', !isSentence);
+  btnModeSentence.setAttribute('aria-pressed', String(isSentence));
+  btnModeStatic.setAttribute('aria-pressed', String(!isSentence));
+  sentenceList.hidden = !isSentence;
+  wordList.hidden = isSentence;
+  sentHint.hidden = !isSentence;
+  // 切换后服务端与前端展示都从这一句重新开始
+  lastWord = '';
+  lastWordTs = 0;
+  lampConf.textContent = '--';
+  setRecogState('空闲');
+  sendMsg({ type: 'mode', mode: next });
+}
+
 // ---- WebSocket ----
 function connect() {
   // 建连期状态灯置"连接中"
@@ -121,6 +166,9 @@ function connect() {
     lampConn.textContent = '已连接';
     lampConn.className = 'lamp-value recog';
     footWs.textContent = '已连接';
+    // 重连后服务端状态退回默认，补发当前模式与修正配置
+    sendMsg({ type: 'mode', mode: mode });
+    sendConfig(refineOn);
     // 连接恢复后重启采样
     lastFrameTs = 0;
   };
@@ -140,20 +188,35 @@ function connect() {
         lastWord = msg.word;
         lastWordTs = now;
         addCard(msg.word, msg.conf, msg.ts);
+        saveHistory('static', [msg.word], '', msg.conf, msg.ts);
       }
       setRecogState('识别中');
       lampConf.textContent = formatConf(msg.conf);
+    } else if (msg.type === 'sentence') {
+      // 整句模式没有中间态：VAD 攒够静默后一次前向直接出词序列 + 修正文本
+      addSentenceCard(msg.words, msg.refined, msg.ts);
+      sentenceCount++;
+      setRecogState('识别完成');
+      saveHistory('sentence', Array.isArray(msg.words) ? msg.words : [], msg.refined || '', null, msg.ts);
+    } else if (msg.type === 'error') {
+      // 后端把加载进度/异常走这条通道；不显示的话整句首次加载会静默十秒
+      showBackendStatus(msg.msg);
     }
     renderStats();
   };
 
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     wsDot.className = 'dot bad';
     wsLabel.textContent = '未连接';
     lampConn.textContent = '未连接';
     lampConn.className = 'lamp-value idle';
     footWs.textContent = '未连接';
     setRecogState('空闲');
+    // 会话失效：服务端以 4401 关闭，回到登录页而不是无限重连
+    if (ev && ev.code === 4401) {
+      location.href = '/login';
+      return;
+    }
     // 断线重连
     setTimeout(connect, 2000);
   };
@@ -173,11 +236,10 @@ function addCard(word, conf, ts) {
 
   const li = document.createElement('li');
   li.className = 'word-card';
-  const time = ts ? new Date(ts).toLocaleTimeString('zh-CN', { hour12: false }) : '--';
   li.innerHTML =
     '<span class="word">' + escapeHtml(word) + '</span>' +
     '<span class="meta"><span class="conf">' + formatConf(conf) +
-    '</span><br><span class="time">' + time + '</span></span>';
+    '</span><br><span class="time">' + fmtTime(ts) + '</span></span>';
   wordList.prepend(li);
 
   // 只保留最近 CARD_MAX 条
@@ -186,9 +248,64 @@ function addCard(word, conf, ts) {
   }
 }
 
+function addSentenceCard(words, refined, ts) {
+  const empty = sentenceList.querySelector('.empty-hint');
+  if (empty) empty.remove();
+
+  const list = Array.isArray(words) ? words.filter(w => String(w).trim() !== '') : [];
+  const text = refined ? String(refined).trim() : '';
+
+  const li = document.createElement('li');
+  li.className = 'sentence-card';
+  li.innerHTML =
+    '<div class="sent-words">' + (list.length
+      ? list.map(w => '<span class="chip">' + escapeHtml(w) + '</span>').join('')
+      : '<span class="sent-empty">未识别到词</span>') + '</div>' +
+    // refined 为空串是正常降级（未开 LLM 或调用失败），不留空行
+    '<div class="sent-note ' + (text ? 'refined' : 'unrefined') + '">' +
+      escapeHtml(text || '未修正') + '</div>' +
+    '<div class="sent-time">' + fmtTime(ts) + '</div>';
+  sentenceList.prepend(li);
+
+  while (sentenceList.children.length > CARD_MAX) {
+    sentenceList.removeChild(sentenceList.lastChild);
+  }
+}
+
+// 写入云端识别历史（失败静默，不阻塞识别展示；登录态由 HttpOnly Cookie 携带）
+function saveHistory(kind, words, refined, conf, ts) {
+  try {
+    fetch('/api/history', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        kind: kind,
+        words: Array.isArray(words) ? words : [],
+        refined: refined || '',
+        conf: conf === null || conf === undefined ? null : Number(conf),
+        ts: ts || null,
+      }),
+    }).catch(() => {});
+  } catch (err) {
+    // 忽略：历史记录是次要功能
+  }
+}
+
+// 后端状态/异常提示（加载进度走这里，避免整句首次加载静默十秒）
+function showBackendStatus(text) {
+  backHint.innerHTML = escapeHtml(text || '');
+  backHint.hidden = !text;
+}
+
 function setRecogState(text) {
   lampRecog.textContent = text;
-  lampRecog.className = 'lamp-value ' + (text === '识别中' ? 'recog' : 'idle');
+  const active = text === '识别中' || text === '识别完成';
+  lampRecog.className = 'lamp-value ' + (active ? 'recog' : 'idle');
+}
+
+function fmtTime(ts) {
+  return ts ? new Date(ts).toLocaleTimeString('zh-CN', { hour12: false }) : '--';
 }
 
 function formatConf(conf) {
@@ -209,6 +326,7 @@ function renderStats() {
   footSent.textContent = sentCount;
   footRecv.textContent = recvCount;
   footDrop.textContent = dropCount;
+  footSentence.textContent = sentenceCount;
 }
 
 // ---- 驱动 ----
@@ -227,6 +345,25 @@ if (location.protocol !== 'https:') {
   banner.hidden = false;
 }
 bannerClose.addEventListener('click', () => { banner.hidden = true; });
+
+btnModeSentence.addEventListener('click', () => { switchMode('sentence'); });
+btnModeStatic.addEventListener('click', () => { switchMode('static'); });
+
+// key 仅从 sessionStorage 恢复输入框内容，开关保持关闭，由用户手动开启
+refineKey.value = sessionStorage.getItem(REFINE_KEY_STORE) || '';
+
+refineToggle.addEventListener('change', () => {
+  refineOn = refineToggle.checked;
+  refineKey.hidden = !refineOn;
+  refineKey.disabled = !refineOn;
+  sendConfig(refineOn);
+});
+
+// 先开开关再填 key 也要生效：输入即重发当前配置
+refineKey.addEventListener('input', () => {
+  sessionStorage.setItem(REFINE_KEY_STORE, refineKey.value.trim());
+  if (refineOn) sendConfig(true);
+});
 
 // 全局采样循环：有流且 WS 打开时定时取帧
 setInterval(sendFrame, FRAME_MS);

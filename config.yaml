@@ -1,0 +1,51 @@
+# 红星光 CSL 运行期配置（推理侧）。
+# 训练侧路径仍在 src/*.py 的 CLI 参数里，不在本文件范围。
+# 这里只放会随机器/场景变化的值，不放模型结构超参。
+
+paths:
+  # 旁路静态手势（L1290，35 类 yolov8s detect）
+  yolo_weights: YOLOv8/runs/l1290/weights/best.pt
+  yolo_data_yaml: YOLOv8/l1290_data.yaml
+  # 主路整句（TFNet 官方 CE-CSL 权重，838MB）
+  tfnet_weights: TFNet-main/TFNet-CE-CSL-CSLDaily-32.46.pth
+  tfnet_root: TFNet-main               # TFNet 源码目录（sys.path 注入点）
+  mediapipe_landmarker: models/hand_landmarker.task
+  ce_csl_root: CE-CSL/CE-CSL        # 仅离线验证需要；运行期只用于构建 TFNet 词表
+
+static:                                 # 旁路：静态词
+  conf_threshold: 0.5                   # yolov8s 原生 0.25 太低，web 摄像头场景抬到 0.5
+  confirm_frames: 15                    # 同类别连续帧数（10fps ≈ 1.5s）
+  frame_timeout_s: 2.0                  # WS 无帧超时后重置防抖状态
+
+sentence:                               # 主路：VAD 切句 + TFNet 整句
+  vad:
+    motion_mult: 2.5                    # 自适应阈值 = 位移中位数 × 该系数
+    silence_frames: 20                  # 静默多少帧判定一句结束（10fps ≈ 2s）
+    min_sentence_frames: 20
+    max_sentence_frames: 520
+    tail_grace: 6
+  min_segment_frames: 8                 # 触发识别的最短帧数（低于此丢弃）
+  idle_flush_s: 1.5                     # 无新帧超过该时长就兜底识别已攒帧（VAD 未切句时防止本句丢失）
+  # 整句模式的根本瓶颈是 MediaPipe（CPU/IMAGE 模式实测 92ms@640×480、75ms@256×256），
+  # 即约 11fps 的处理上限 ≈ 前端 10fps 推流速率，余量几乎为零（实测有 1.1s 尖峰）。
+  # stride=2 让 VAD 以 5fps 采样、处理速率反超到达速率 → 队列深度稳定为 0；
+  # 代价是模型看到的手势采样率约为训练的 1/6（30fps→5fps），识别召回会下降
+  # （实测 dev-00001 词数 5，对照逐帧喂入的 5 词但首词更准/更多词句会掉词）。
+  # 要拿满质量需给 MediaPipe 上 GPU delegate 或换更快的检测器，属后续工作。
+  feed_stride: 2
+  perf_log_every: 100                   # 每 N 帧打一行真实统计（平均耗时/队列深度/兜底次数）
+
+server:
+  host: 127.0.0.1
+  port: 8000
+
+storage:                                # 账号 / 会话 / 识别历史（SQLite，标准库）
+  db_path: data/app.db                  # 相对项目根；已加入 .gitignore（不入库）
+  session_days: 7                       # 登录 Cookie 有效期（天）
+
+refine:                                 # DeepSeek 词序列→通顺中文（v1 之外的可选增强）
+  enabled: false                        # 默认关：不联网、不依赖 key；前端可临时开启
+  model: deepseek-chat
+  max_tokens: 60
+  temperature: 0.3
+  timeout_s: 30

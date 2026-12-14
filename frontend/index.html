@@ -2,323 +2,220 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>红星光 · CSL 手语实时识别（S1 旁路 YOLO）</title>
-<style>
-  :root {
-    --bg: #0d1117;
-    --panel: #161b22;
-    --panel-border: #30363d;
-    --text: #e6edf3;
-    --muted: #8b949e;
-    --accent: #58a6ff;
-    --good: #3fb950;
-    --warn: #d29922;
-    --bad: #f85149;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-  }
-
-  header {
-    padding: 18px 24px;
-    border-bottom: 1px solid var(--panel-border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background: var(--panel);
-  }
-  header h1 {
-    font-size: 26px;
-    font-weight: 600;
-    letter-spacing: 1px;
-  }
-  header h1 .badge {
-    font-size: 14px;
-    color: var(--accent);
-    border: 1px solid var(--accent);
-    border-radius: 999px;
-    padding: 2px 10px;
-    margin-left: 12px;
-    vertical-align: middle;
-    font-weight: 400;
-  }
-  .connect-chip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 16px;
-    color: var(--muted);
-  }
-  .dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--muted);
-    box-shadow: 0 0 0 0 rgba(139,148,158,0.5);
-  }
-  .dot.ok { background: var(--good); animation: pulse 1.6s infinite; }
-  .dot.bad { background: var(--bad); }
-  @keyframes pulse {
-    0%   { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); }
-    70%  { box-shadow: 0 0 0 10px rgba(63,185,80,0); }
-    100% { box-shadow: 0 0 0 0 rgba(63,185,80,0); }
-  }
-
-  /* 顶部安全提示条（局域网 http 非 secure context，摄像头会被浏览器拦截） */
-  #https-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 20px;
-    background: #3d2f12;
-    border-bottom: 1px solid var(--warn);
-    color: #f0d58a;
-    font-size: 18px;
-  }
-  #https-banner[hidden] { display: none; }
-  #banner-close {
-    background: transparent;
-    border: none;
-    color: inherit;
-    font-size: 24px;
-    padding: 8px 14px;
-    border-radius: 12px;
-    cursor: pointer;
-  }
-
-  main {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 1.4fr 1fr;
-    gap: 20px;
-    padding: 20px 24px;
-    min-height: 0;
-  }
-
-  .panel {
-    background: var(--panel);
-    border: 1px solid var(--panel-border);
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  .panel h2 {
-    font-size: 20px;
-    font-weight: 600;
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--panel-border);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  #camera-panel { align-items: center; }
-  #video {
-    width: 100%;
-    max-height: calc(100vh - 220px);
-    object-fit: contain;
-    background: #000;
-    border-radius: 0 0 12px 12px;
-  }
-  #video.placeholder { object-fit: contain; }
-
-  .controls {
-    padding: 14px 18px;
-    display: flex;
-    gap: 12px;
-    justify-content: center;
-    border-top: 1px solid var(--panel-border);
-  }
-  button {
-    font-size: 22px;
-    font-family: inherit;
-    padding: 16px 28px;
-    border-radius: 16px;
-    border: 1px solid var(--panel-border);
-    background: #21262d;
-    color: var(--text);
-    cursor: pointer;
-    transition: background .15s, border-color .15s;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-  }
-  button:hover { background: #30363d; border-color: var(--accent); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
-  button.primary:hover { background: #388bfd; }
-  button.stop { background: #da3633; border-color: #da3633; color: #fff; }
-  button.stop:hover { background: #f85149; }
-
-  .cam-state {
-    padding: 0 18px 14px;
-    font-size: 16px;
-    color: var(--muted);
-    text-align: center;
-  }
-
-  #status-panel { flex: 1; }
-  .status-row {
-    display: flex;
-    gap: 14px;
-    padding: 16px 18px;
-    flex-wrap: wrap;
-  }
-  .state-lamp {
-    flex: 1;
-    min-width: 130px;
-    border: 1px solid var(--panel-border);
-    border-radius: 10px;
-    padding: 14px;
-    text-align: center;
-    background: #0d1117;
-  }
-  .state-lamp .lamp-label { font-size: 16px; color: var(--muted); margin-bottom: 8px; }
-  .state-lamp .lamp-value { font-size: 28px; font-weight: 600; }
-  .lamp-value.connecting { color: var(--warn); }
-  .lamp-value.recog { color: var(--good); }
-  .lamp-value.idle { color: var(--muted); }
-
-  #results-panel { flex: 1; min-height: 0; }
-  #word-list {
-    list-style: none;
-    padding: 12px 18px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    flex: 1;
-    min-height: 0;
-  }
-  .word-card {
-    border: 1px solid var(--panel-border);
-    border-left: 5px solid var(--accent);
-    border-radius: 12px;
-    background: #0d1117;
-    padding: 16px 20px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    animation: slidein .2s ease;
-  }
-  @keyframes slidein {
-    from { opacity: 0; transform: translateY(-8px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-  .word-card .word {
-    font-size: 40px;
-    font-weight: 600;
-    letter-spacing: 2px;
-  }
-  .word-card .meta {
-    text-align: right;
-    color: var(--muted);
-    font-size: 16px;
-  }
-  .word-card .meta .conf { color: var(--good); font-size: 20px; font-weight: 600; }
-  .word-card .meta .time { margin-top: 2px; }
-  .empty-hint {
-    color: var(--muted);
-    text-align: center;
-    padding: 40px 0;
-    font-size: 16px;
-  }
-
-  footer {
-    padding: 12px 24px;
-    border-top: 1px solid var(--panel-border);
-    background: var(--panel);
-    display: flex;
-    gap: 28px;
-    font-size: 15px;
-    color: var(--muted);
-    flex-wrap: wrap;
-  }
-  footer .stat b { color: var(--text); font-weight: 600; }
-  footer .stat .warn { color: var(--warn); }
-
-  /* 平板竖屏 / 窄窗口：单列布局，摄像头在上、结果在下 */
-  @media (orientation: portrait), (max-width: 820px) {
-    header { flex-wrap: wrap; gap: 8px; }
-    main {
-      grid-template-columns: 1fr;
-      overflow-y: auto;
-    }
-    #video { max-height: 50vh; }
-    .status-row { gap: 10px; }
-    .state-lamp { min-width: 100px; }
-  }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>无声之眼 · CSL 手语实时识别</title>
+<!--
+  视觉规范：柔和界面风（light / airy）。设计 token 与组件样式见 frontend/app.css。
+  基础 reset/表单来自 vendor/tabler.min.css（v1.5.1, MIT）；本页不复用 Tabler 的深色主题。
+  图标全部为内联 SVG（不用 emoji，跨平台一致、可随文字色变化）。
+-->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%23eef2ff'/%3E%3Cpath d='M18 9c6.6 0 11.8 4.3 13.7 8.4C29.8 21.7 24.6 26 18 26s-11.8-4.3-13.7-8.6C6.2 13.3 11.4 9 18 9Z' fill='none' stroke='%236366f1' stroke-width='1.8'/%3E%3Cpath d='M18 14l1.3 3.1L22.4 18.4l-3.1 1.3L18 22.8l-1.3-3.1L13.6 18.4l3.1-1.3L18 14Z' fill='%236366f1'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/tabler.min.css">
+<link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body class="app">
 
-<div id="https-banner" hidden>
-  <span>当前连接不安全，摄像头可能被浏览器拦截。请使用 https:// 访问本服务。</span>
-  <button id="banner-close" aria-label="关闭提示">×</button>
+<div id="https-banner" class="app-banner" hidden>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><circle cx="12" cy="17.2" r=".8" fill="currentColor" stroke="none"/>
+  </svg>
+  <span>当前连接不安全，摄像头可能被浏览器拦截。请使用 <code>https://</code> 访问本服务。</span>
+  <button id="banner-close" type="button" aria-label="关闭提示">×</button>
 </div>
 
-<header>
-  <h1>红星光 · CSL 手语识别<span class="badge">S1 · YOLO 旁路</span></h1>
-  <div class="connect-chip">
-    <span id="ws-dot" class="dot bad"></span>
-    <span id="ws-label">未连接</span>
+<header class="app-topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M2.6 12c2.2-3.7 5.4-5.6 9.4-5.6s7.2 1.9 9.4 5.6c-2.2 3.7-5.4 5.6-9.4 5.6S4.8 15.7 2.6 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M12 8.1l1.2 2.7 2.7 1.2-2.7 1.2L12 15.9l-1.2-2.7L8.1 12l2.7-1.2L12 8.1Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>无声之眼</strong>
+        <span>Silent Eye · 实时手语识别</span>
+      </div>
+    </a>
+    <nav class="app-nav" aria-label="主导航">
+      <a href="/" class="nav-link active" aria-current="page">识别</a>
+      <a href="/history" class="nav-link">历史</a>
+      <a href="/settings" class="nav-link">设置</a>
+    </nav>
+    <div class="topbar-right">
+      <span class="topbar-tag">整句 + 静态词</span>
+      <div class="ws-pill" title="WebSocket 连接状态">
+        <span id="ws-dot" class="dot bad"></span>
+        <span id="ws-label">未连接</span>
+      </div>
+      <div class="user-chip" title="当前登录账号">
+        <span class="user-avatar" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="8" r="3.4"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>
+          </svg>
+        </span>
+        <span id="nav-user-name">我的账号</span>
+      </div>
+      <button id="nav-logout" class="btn btn-soft-secondary btn-nav" type="button">退出</button>
+    </div>
   </div>
 </header>
 
-<main>
-  <section class="panel" id="camera-panel">
-    <h2>📷 摄像头</h2>
-    <video id="video" autoplay muted playsinline></video>
-    <div class="controls">
-      <button id="btn-start" class="primary">启动摄像头</button>
-      <button id="btn-stop" class="stop" disabled>停止</button>
-      <button id="btn-fullscreen">全屏</button>
-    </div>
-    <div class="cam-state" id="cam-state">未启动 · 10fps · 480p JPEG</div>
-  </section>
+<main class="page-wrapper app-main">
+  <div class="shell">
 
-  <section class="panel" id="status-panel">
-    <h2>状态</h2>
-    <div class="status-row">
-      <div class="state-lamp">
-        <div class="lamp-label">连接</div>
-        <div class="lamp-value" id="lamp-conn">--</div>
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow"><span class="eyebrow-dot"></span> 无声之眼 · 让手语被看见</span>
+        <h1>让手语，<span class="grad">被看见。</span></h1>
+        <p>打开摄像头，自然打出一句手语。说完静止约 2 秒，文字就会出现在右侧。</p>
       </div>
-      <div class="state-lamp">
-        <div class="lamp-label">识别</div>
-        <div class="lamp-value" id="lamp-recog">空闲</div>
+      <div class="hero-chips">
+        <span class="hero-chip">整句识别 · VAD 自动切句</span>
+        <span class="hero-chip">静态词 · 35 类手势</span>
       </div>
-      <div class="state-lamp">
-        <div class="lamp-label">最近置信度</div>
-        <div class="lamp-value" id="lamp-conf">--</div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="panel" id="results-panel">
-    <h2>🗒 识别结果（最近 5 个）</h2>
-    <ul id="word-list">
-      <li class="empty-hint">等待识别…</li>
-    </ul>
-  </section>
+    <div class="workspace">
+      <!-- 摄像头 -->
+      <section class="soft-card stage" id="camera-panel" aria-labelledby="stage-title">
+        <header class="panel-head">
+          <div class="panel-title">
+            <span class="panel-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 10.2l5-2.6v8.8l-5-2.6"/>
+              </svg>
+            </span>
+            <div class="panel-heading">
+              <h2 id="stage-title">摄像头</h2>
+              <p class="panel-sub">本地采集 · 不上传原始视频</p>
+            </div>
+          </div>
+        </header>
+
+        <div class="stage-body">
+          <div class="video-frame">
+            <video id="video" autoplay muted playsinline></video>
+            <div class="video-placeholder" aria-hidden="true">
+              <span class="placeholder-icon">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 10.2l5-2.6v8.8l-5-2.6"/>
+                </svg>
+              </span>
+              <p>摄像头尚未启动</p>
+              <span>点击下方按钮开启实时画面</span>
+            </div>
+            <div class="live-badge"><span class="live-dot"></span>LIVE</div>
+            <div class="video-chip">10 fps · 480p</div>
+          </div>
+        </div>
+
+        <footer class="stage-foot">
+          <div class="stage-actions">
+            <button id="btn-start" class="btn btn-soft-primary" type="button">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="6" width="12" height="12" rx="3"/><path d="M15 10.2l5-2.6v8.8l-5-2.6"/>
+              </svg>
+              启动摄像头
+            </button>
+            <button id="btn-stop" class="btn btn-soft-secondary" type="button" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor"/></svg>
+              停止
+            </button>
+            <button id="btn-fullscreen" class="btn icon-btn" type="button" aria-label="全屏" title="全屏">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>
+              </svg>
+            </button>
+          </div>
+          <span class="cam-state" id="cam-state">未启动 · 10fps · 480p JPEG</span>
+        </footer>
+      </section>
+
+      <!-- 识别结果 -->
+      <section class="soft-card transcript" id="results-panel" aria-labelledby="results-title">
+        <header class="panel-head transcript-head">
+          <div class="panel-title">
+            <span class="panel-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.8 12c2.2-3.5 5.3-5.3 9.2-5.3s7 1.8 9.2 5.3c-2.2 3.5-5.3 5.3-9.2 5.3S5 15.5 2.8 12Z"/>
+                <circle cx="12" cy="12" r="2.6"/>
+              </svg>
+            </span>
+            <div class="panel-heading">
+              <h2 id="results-title">识别记录</h2>
+              <p class="panel-sub">最近 5 条 · 实时更新</p>
+            </div>
+          </div>
+          <div class="mode-switch" role="group" aria-label="识别模式">
+            <button id="mode-sentence" type="button" class="mode-btn active" aria-pressed="true">整句识别</button>
+            <button id="mode-static" type="button" class="mode-btn" aria-pressed="false">静态词</button>
+          </div>
+        </header>
+
+        <div class="transcript-options">
+          <label class="form-check form-switch llm-switch mb-0">
+            <input id="refine-toggle" class="form-check-input" type="checkbox">
+            <span class="form-check-label">LLM 文本修正</span>
+          </label>
+          <input id="refine-key" class="form-control refine-key" type="password" autocomplete="off" placeholder="输入 DeepSeek API Key（sk-...）" aria-label="DeepSeek API Key" hidden>
+          <p class="options-note">开启后在词序列基础上联网调用 DeepSeek 整理为通顺中文，失败会自动降级。</p>
+        </div>
+
+        <div class="transcript-status">
+          <span class="hint" id="sent-hint">整句模式：说完一句、静止约 2 秒后出结果</span>
+          <span class="badge" id="back-hint" hidden></span>
+        </div>
+
+        <div class="transcript-body">
+          <ul id="sentence-list" class="result-list">
+            <li class="empty-hint">
+              <div class="empty-art" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 13V9a4 4 0 0 1 4-4h4M35 5h4a4 4 0 0 1 4 4v4M43 35v4a4 4 0 0 1-4 4h-4M13 43H9a4 4 0 0 1-4-4v-4"/>
+                  <path d="M14 24c2.8-4.6 6.3-6.9 10-6.9s7.2 2.3 10 6.9c-2.8 4.6-6.3 6.9-10 6.9S16.8 28.6 14 24Z"/>
+                  <circle cx="24" cy="24" r="2.6" fill="currentColor" stroke="none"/>
+                </svg>
+              </div>
+              <strong>等待识别…</strong>
+              <span>启动摄像头，对着镜头打一句手语，静止约 2 秒后结果会出现在这里。</span>
+            </li>
+          </ul>
+          <ul id="word-list" class="result-list" hidden>
+            <li class="empty-hint">
+              <div class="empty-art" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 13V9a4 4 0 0 1 4-4h4M35 5h4a4 4 0 0 1 4 4v4M43 35v4a4 4 0 0 1-4 4h-4M13 43H9a4 4 0 0 1-4-4v-4"/>
+                  <path d="M14 24c2.8-4.6 6.3-6.9 10-6.9s7.2 2.3 10 6.9c-2.8 4.6-6.3 6.9-10 6.9S16.8 28.6 14 24Z"/>
+                  <circle cx="24" cy="24" r="2.6" fill="currentColor" stroke="none"/>
+                </svg>
+              </div>
+              <strong>等待识别…</strong>
+              <span>切换到静态词模式后，做一个稳定手势并保持片刻即可识别。</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </div>
+
+    <section class="soft-card status-strip" aria-label="运行状态与统计">
+      <div class="lamp-group">
+        <div class="lamp-item"><span class="lamp-label">连接</span><span id="lamp-conn" class="lamp-value idle">--</span></div>
+        <div class="lamp-item"><span class="lamp-label">识别</span><span id="lamp-recog" class="lamp-value idle">空闲</span></div>
+        <div class="lamp-item"><span class="lamp-label">最近置信度</span><span id="lamp-conf" class="lamp-value idle">--</span></div>
+      </div>
+      <div class="strip-stats">
+        <span class="stat">WS 状态 <b id="foot-ws">未连接</b></span>
+        <span class="stat">发出帧 <b id="foot-sent">0</b></span>
+        <span class="stat">收到帧 <b id="foot-recv">0</b></span>
+        <span class="stat">丢帧 <b id="foot-drop">0</b></span>
+        <span class="stat">整句 <b id="foot-sentence">0</b></span>
+      </div>
+    </section>
+  </div>
 </main>
 
-<footer>
-  <div class="stat">WS 状态：<b id="foot-ws">未连接</b></div>
-  <div class="stat">发出帧：<b id="foot-sent">0</b></div>
-  <div class="stat">收到帧：<b id="foot-recv">0</b></div>
-  <div class="stat">丢帧：<b id="foot-drop" class="warn">0</b></div>
-</footer>
-
-<script src="app.js"></script>
+<script src="/static/shell.js"></script>
+<script src="/static/app.js"></script>
 </body>
 </html>

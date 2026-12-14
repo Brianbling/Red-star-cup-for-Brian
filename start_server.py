@@ -1,4 +1,4 @@
-"""红星光 CSL S1 一键启动脚本：生成自签 HTTPS 证书（若缺失）→ 启动 HTTPS 服务。
+"""无声之眼 CSL 一键启动脚本：生成自签 HTTPS 证书（若缺失）→ 启动 HTTPS 服务。
 
 平板经 https://192.168.1.8:8000 访问（浏览器点"继续访问"接受自签证书即可用摄像头）。
 本机调试加 --no-https（明文 HTTP，仅限 127.0.0.1）。
@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime
 import ipaddress
 import socket
 import sys
@@ -51,7 +52,7 @@ def ensure_cert() -> Path:
         [x509.IPAddress(ipaddress.ip_address(lan))]
         + [x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("localhost")]
     )
-    now = x509.datetime_now()
+    now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -59,7 +60,9 @@ def ensure_cert() -> Path:
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now)
-        .not_valid_after(now.replace(year=now.year + DAYS))
+        # 用 timedelta 加天数；曾经写的是 .replace(year=now.year + DAYS)，
+        # 那是"加 DAYS 年"不是"加 DAYS 天"
+        .not_valid_after(now + datetime.timedelta(days=DAYS))
         .add_extension(san, critical=False)
         .sign(key, hashes.SHA256())
     )

@@ -13,13 +13,18 @@ from pathlib import Path
 from ultralytics import YOLO
 import yaml
 
+try:  # 包内导入（backend）；CLI 直跑时回落扁平导入
+    from .runtime_config import path as _cfg_path, cfg as _cfg
+except ImportError:  # pragma: no cover
+    from runtime_config import path as _cfg_path, cfg as _cfg
+
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_WEIGHTS = ROOT / "YOLOv8/runs/l1290/weights/best.pt"
+DEFAULT_WEIGHTS = _cfg_path("paths.yolo_weights", "YOLOv8/runs/l1290/weights/best.pt")
 # l1290_data.yaml 的 path 字段指向数据集，与训练时一致；本文件仅用于读 names
-DEFAULT_DATA_YAML = ROOT / "YOLOv8/l1290_data.yaml"
+DEFAULT_DATA_YAML = _cfg_path("paths.yolo_data_yaml", "YOLOv8/l1290_data.yaml")
 # yolov8s 检测模型原生 conf 阈值 0.25 太低，web 摄像头场景抬到 0.5 防误报
-CONF_THRESHOLD = 0.5
-DEFAULT_CONFIRM_FRAMES = 15  # 10fps 下约 1.5s 连续帧才确认一个静态词
+CONF_THRESHOLD = float(_cfg("static.conf_threshold", 0.5))
+DEFAULT_CONFIRM_FRAMES = int(_cfg("static.confirm_frames", 15))  # 10fps 下约 1.5s 连续帧才确认一个静态词
 
 
 def _load_class_names(data_yaml: str | Path | None) -> list[str]:

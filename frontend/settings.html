@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>设置 · 无声之眼</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%23eef2ff'/%3E%3Cpath d='M18 9c6.6 0 11.8 4.3 13.7 8.4C29.8 21.7 24.6 26 18 26s-11.8-4.3-13.7-8.6C6.2 13.3 11.4 9 18 9Z' fill='none' stroke='%236366f1' stroke-width='1.8'/%3E%3Cpath d='M18 14l1.3 3.1L22.4 18.4l-3.1 1.3L18 22.8l-1.3-3.1L13.6 18.4l3.1-1.3L18 14Z' fill='%236366f1'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/tabler.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="app">
+
+<header class="app-topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M2.6 12c2.2-3.7 5.4-5.6 9.4-5.6s7.2 1.9 9.4 5.6c-2.2 3.7-5.4 5.6-9.4 5.6S4.8 15.7 2.6 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M12 8.1l1.2 2.7 2.7 1.2-2.7 1.2L12 15.9l-1.2-2.7L8.1 12l2.7-1.2L12 8.1Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>无声之眼</strong>
+        <span>Silent Eye · 实时手语识别</span>
+      </div>
+    </a>
+    <nav class="app-nav" aria-label="主导航">
+      <a href="/" class="nav-link">识别</a>
+      <a href="/history" class="nav-link">历史</a>
+      <a href="/settings" class="nav-link active" aria-current="page">设置</a>
+    </nav>
+    <div class="topbar-right">
+      <div class="user-chip" title="当前登录账号">
+        <span class="user-avatar" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="8" r="3.4"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>
+          </svg>
+        </span>
+        <span id="nav-user-name">我的账号</span>
+      </div>
+      <button id="nav-logout" class="btn btn-soft-secondary btn-nav" type="button">退出</button>
+    </div>
+  </div>
+</header>
+
+<main class="page-wrapper app-main">
+  <div class="shell">
+    <section class="page-head">
+      <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span> 账号设置</span>
+        <h1>设置</h1>
+        <p>管理你的显示名称与登录密码。</p>
+      </div>
+    </section>
+
+    <div class="settings-grid">
+      <section class="soft-card settings-card">
+        <header class="panel-head">
+          <div class="panel-title">
+            <span class="panel-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="8" r="3.4"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>
+              </svg>
+            </span>
+            <div class="panel-heading">
+              <h2>个人资料</h2>
+              <p class="panel-sub">显示名称会出现在页面右上角</p>
+            </div>
+          </div>
+        </header>
+
+        <form id="profile-form" class="auth-form" novalidate>
+          <label class="field">
+            <span class="field-label">用户名（不可修改）</span>
+            <input id="profile-username" class="form-control soft-input" type="text" autocomplete="username" disabled>
+          </label>
+          <label class="field">
+            <span class="field-label">显示名称</span>
+            <input id="profile-display" class="form-control soft-input" type="text" maxlength="32" autocomplete="nickname" placeholder="1-32 个字符" required>
+          </label>
+          <p id="profile-error" class="form-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button id="profile-submit" class="btn btn-soft-primary" type="submit">保存资料</button>
+            <span id="profile-ok" class="form-ok" role="status" hidden>已保存</span>
+          </div>
+        </form>
+      </section>
+
+      <section class="soft-card settings-card">
+        <header class="panel-head">
+          <div class="panel-title">
+            <span class="panel-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10"/>
+              </svg>
+            </span>
+            <div class="panel-heading">
+              <h2>修改密码</h2>
+              <p class="panel-sub">修改后其他设备上的登录会失效</p>
+            </div>
+          </div>
+        </header>
+
+        <form id="password-form" class="auth-form" novalidate>
+          <label class="field">
+            <span class="field-label">当前密码</span>
+            <input id="pw-current" class="form-control soft-input" type="password" autocomplete="current-password" required>
+          </label>
+          <label class="field">
+            <span class="field-label">新密码</span>
+            <input id="pw-new" class="form-control soft-input" type="password" autocomplete="new-password" placeholder="至少 8 位" required>
+          </label>
+          <label class="field">
+            <span class="field-label">确认新密码</span>
+            <input id="pw-confirm" class="form-control soft-input" type="password" autocomplete="new-password" required>
+          </label>
+          <p id="password-error" class="form-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button id="password-submit" class="btn btn-soft-primary" type="submit">更新密码</button>
+            <span id="password-ok" class="form-ok" role="status" hidden>密码已更新</span>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script src="/static/shell.js"></script>
+<script src="/static/settings.js"></script>
+</body>
+</html>

@@ -504,3 +504,230 @@ Workflow（w7p1lwu5x，3 agent 分工）：
 - **`input_lengths=(L//4)` vs `ceil(L/4)`**：审计确认 WER 影响 ~0.2pp 且实测 floor 反而更优（64.28% vs 64.48%）、train/eval 一致使用故非 train/infer 错位。**决策：不修**，保留注释说明（低收益清理项，见 CLAUDE.md Landmine 长度对齐 `L//4`）
 
 配套文档同步：ARCHITECTURE.md 归一化描述（兜底 0.02 + 0.1 下限）、CLAUDE.md Landmine normalize_hand 行（"建议加" → "已修复"，注明未重跑数据的口径）。
+
+## 2026-08-03 — 概念片《无声之眼》（CONCEPT_FILM_BRIEF.md 交付）
+
+- **任务**：按 CONCEPT_FILM_BRIEF.md 制作 45-60s 无声概念片（无旁白、纯视觉+配乐、无任何技术内容）。成片：_anim_skills/open-animate/examples/redstar/out/concept_film.mp4（54s / 1080p / 30fps / h264 + AAC 音轨）。
+- **用什么做**：open-animate（Remotion）代码化动画——规避了需要 API key 的 ai-video-agent（环境未配 MySQL/AI 网关，未采用）；emilkowalski-skills 仅作审美打磨参考（克制、非对称缓动、anticipation/follow-through、blur 掩盖转场、float/pulse 静而活）。
+- **作品结构**：三幕情感弧 = 静默(0-12s 冷夜剪影) → 表达(12-34s 双手打手语,每个手势漾出光之涟漪+粒子) → 被看见(34-44s 眼睛亮起,光流从手流向眼) → 收尾(44-54s 暖琥珀,双手捧光球,字幕"无声之眼 · 让手语被看见。")。
+- **技术实现**：xamples/redstar/src/silenteye/（theme/hand/fx/acts + SilentEye.tsx + Root.tsx 注册 SilentEye 组成）；手部为参数化 SVG（五指 curl/spread/sway/wrist 关键帧插值，含 anticipation 与 settle）；配乐 scripts/synth_music.py 用 numpy 100% 离线合成 54s WAV（Am 冷 pad → 心跳节律 → C 大调解决，旋律对齐每个手势涟漪时刻，无版权风险）；public/music.wav + public/grain.png（胶颗噪声）。
+- **踩坑记录**：TransitionSeries 中后续 Sequence 实际起点 = 前序累计时长 − 转场时长（源码 flatten 确认），导致最后一幕提前 78 帧结束、片尾全黑；修复：前三幕 durationInFrames 各 +26（转场时长）补偿，幕边界恢复 360/1020/1320。
+
+## 2026-08-03 — 《无声之眼》v2（按用户反馈修订）
+
+- **手部改版**：抽象 SVG 手 → **MediaPipe 21 点节点骨架**（hand.tsx 重写为 handLandmarks() 程序化生成 21 个关键点 + 骨架连线，palm 朝面向镜头）；第二幕改为**单手打"你好/打招呼"**（抬手 → 手腕左右轻摆三次 → 落回胸口）。
+- **解说 + 字幕**：新增 Windows SAPI **Yaoyao 中文 TTS** 合成 4 句旁白（scripts/mix_vo.py 叠加到配乐并做 ducking），并用 SilentEye.tsx 的 Furthest 层显示对应字幕："世界的喧嚣，他听不见。/ 但他的双手，会说话。/ 有人停下来，用眼睛，读懂了它。/ 无声的手语，终于被看见。"
+- **眼睛换新**：原"黑底+高强度琥珀虹膜"的瘆人眼 → **柔和温暖的插画风眼睛**（奶油色眼白、暖琥珀大虹膜、柔和眼睑睫线、淡眉、柔光晕，去掉了突兀的深色眼窝与锐利边框）。
+- 配乐旋律时刻同步改写（对齐"你好"挥手节拍）；成片 54.0s / H.264+AAC / 17.5MB。
+
+## 2026-08-22 — 取巧实时化管道 + 研究报告【补记，当日未入库】
+
+**为什么补记**：这一天产出了 `inference/` 下的整句链路与 `docs/permanent/RESEARCH_REPORT.md`，但 CHANGELOG 无记录、代码也未 `git add`。事后追溯成本远高于当场记录，故据文件时间线与报告内容补上（内容以报告与代码为准）。
+
+**产出**：
+- `docs/permanent/RESEARCH_REPORT.md` — 表征能力分析与轻量化推理研究。结论：84 维关键点存在信息上限（WER 64% 量级，漏词主导）；升级到 RGB 深度时空表征可降到 34% 量级；再用「VAD 切句 + 整句识别 + LLM 后处理」把实时性与精度解耦，误差 ~49% 且可读
+- `inference/segmenter.py` — 像素差静默分段（早期方案，已被 `SentenceVAD` 取代）
+- `inference/sentence_recognizer.py` — `SentenceVAD`（手部关键点位移自适应阈值切句）+ `SentenceRecognizer`（流式逐帧喂入，成句返回词序列）
+- `inference/tfnet_recognizer.py` — TFNet 官方权重（838MB）段级封装：预训练一致的 resize256→CenterCrop224→归一化 + left_pad=6 对齐 + CTC 贪心解码
+- `inference/text_refine.py` + `inference/realtime_pipeline.py` — DeepSeek 词序列→通顺中文；管道串联
+- `inference/validate_streaming.py` / `validate_sentence.py` — 离线验证脚本
+
+**关键抉择（为什么）**：
+- **为什么包 TFNet 而不是改用已有 BiLSTM 主路**：关键点主路的 64% 是模态信息上限所致（已由多轮实验确认），不是训练/解码问题。演示要的是可用性，故直接复用官方权重整句识别；主路保留为轻量化路线。
+- **为什么是"段级"而非流式**：BiLSTM 双向依赖完整句子，改流式需重构模型。改用「轻量 VAD 决定何时识别 + 整句一次前向」，规避流式改造。RTX 5060 上前向 22-128ms，体验可接受。
+- **为什么用 LLM 后处理**：词序列语序乱、有重复漏词，直接展示可读性差。这是 v1 约束（"不做语言模型校正"）之外的可选增强，默认关闭（见 2026-09-17）。
+
+## 2026-09-17 — Web 前后端接入整句主路【完成】
+
+**任务**：把 08-22 的 VAD+TFNet 整句链路接进 S1 已有前后端，使其成为默认模式（用户选型：整句主路 + LLM 可开关默认关）。
+
+**新文件与地基**：
+- `config.yaml`（新建，根目录）— 推理侧运行期配置：权重路径、静态/整句参数、refine 开关。**为什么现在建**（原计划 S3）：路径硬编码已散在 5 个文件里，接整句主路会再加一批，继续硬编码必然漂移；顺带清掉 CLAUDE.md 的 config.yaml 待办
+- `inference/runtime_config.py`（新建）— 配置加载 + 项目根推导（`ROOT = 本文件上一级`）。**为什么**：backend / inference / start_server 以不同 cwd 启动，相对路径各自解析会漂移
+- `inference/{static_yolo,tfnet_recognizer,sentence_recognizer,realtime_pipeline}.py` — 硬编码路径/常量改为读配置；扁平 import 改 `try: 相对 import / except ImportError: 扁平平坦 import`，使 `inference.*` 可作为包被 backend 导入，同时 CLI 直跑（`validate_*.py`）不受影响。实测两种入口均通且模块只加载一份
+
+**后端（`backend/main.py`）**：
+- 双模式：`{type:"mode"}` 切 sentence（默认）/ static；`{type:"config",refine,api_key}` 控制 LLM（key 仅存内存，不落盘不日志）
+- 下行新增 `{"type":"sentence","words":[...],"refined":"...","ts":...}`；`refined` 空串是"未修正"的正常降级
+- **TFNet 惰性加载**：838MB 权重首次用到才建（实测 10.2-10.8s），启动不阻塞；加载期间走 `error` 通道告知前端
+- **会话隔离**：新 WS 连接重置 VAD/防抖状态，否则上一会话残留会串到新句子
+- **推理线程异常不再逐帧刷屏**：相同错误 5s 内只发一条
+
+**为什么加"空闲兜底"（本轮发现的真实缺陷）**：VAD 靠"动→静 20 帧"切句，而 `validate_sentence.py` 在循环末尾显式调了 `flush()` 兜尾句 —— WS worker 从不 flush，导致说完就停/视频末尾无静默时本句永远不输出（实测 dev-00001 全程无 sentence）。修法：空闲超过 `idle_flush_s`(1.5s) 主动 flush，并丢弃在途旧帧避免污染下一句。
+
+**性能约束（本轮实测，非估算）**：
+- **MediaPipe 是整句模式的唯一瓶颈**：IMAGE 模式 92ms/帧 @640×480、75ms @256×256 → 处理上限 ~11fps ≈ 前端 10fps 推流速率，**余量几乎为零**
+- 曾误判为"每帧跑了两次检测"，改为一次检测同时产出运动信号 + 模型输入帧后**耗时未降**（仍 ~90ms），证实单次检测就是 92ms
+- **决策：`feed_stride: 2`**（VAD 以 5fps 采样喂入）→ 实测 `[perf]` 队列深度恒 0、平均 81ms、兜底正常。**代价必须记住：模型看到的手势采样率约降为训练的 1/6（30fps→5fps），识别召回下降**（dev-00001 词数 5→3）。要拿满质量需给 MediaPipe 上 GPU delegate 或换更快检测器，属后续工作
+- 加了一行 `[perf]` 真实统计（平均耗时/队列深度/兜底次数），使"是否跟得上"可观测而非靠猜
+
+**前端（`frontend/index.html` + `app.js`）**：
+- 模式分段控件（整句默认/静态词）、整句结果卡片（词 chips + 修正文本 + 时间戳，空串显示"未修正"）、LLM 开关（默认关）+ key 输入（仅 sessionStorage）
+- 重连后补发 mode/config，避免服务端状态退回默认；切换模式清理跨模式残留
+- 补了 `error` 报文处理（后端加载进度/异常上屏）—— 原本前端全程静默，整句首次使用会静默 10s
+- 保留原有深色主题、触屏适配、状态灯、丢帧估算；所有后端数据经 `escapeHtml`
+
+**验证（真实命令与输出）**：
+- 离线：`validate_sentence.py --limit 20` → **WER 52.99%（D 18.80 / I 9.40 / S 24.79），平均切句 2.0（min1/max3）**，与报告 ~49% 同量级；证明 VAD 确实在切句（非只靠尾部 flush）
+- 装配：YOLO 35 类加载、整句惰性(`sentence_loaded:false`)、默认 mode=sentence、refine=false
+- 端到端：真 uvicorn 服务 + WS 推真实 dev 视频帧 @10fps（480p JPEG q60，~33KB/帧）→ 收到 `sentence`（2/2 视频）；`/health`、`GET /` 200
+- 语法：`node --check app.js` 通过；24 个 JS 引用 id 在 HTML 中 24/24 匹配
+- **未验证**：浏览器 + 真实摄像头（需用户实测）；HTTPS 平板路径未复测
+
+**权重与环境（本轮踩到的坑）**：
+- **L1290 YOLO 权重不在主仓库**：`inference/static_yolo.py` 指向 `YOLOv8/runs/l1290/weights/best.pt`，实际只存在于 worktree `.../exp+zero-cost-optimization/`。已复制回主仓库（21.49MB，worktree 可被清理，不可依赖）
+- **`python` / `py` 都不是本项目环境**：依赖装在 conda env `C:\Users\lenovo\anaconda3\envs\yolov8\python.exe`（Python 3.10.20 / torch 2.7.1+cu128 / fastapi 0.141.1 / mediapipe 0.10.35 / ultralytics 8.4.105，CUDA 可用 RTX 5060）。`py -0p` 指向的 `D:\python.exe` 已不存在（stale 注册项）
+- **requirements.txt 补 `pyyaml` + `cryptography`**：两者都被代码实际使用（runtime_config/config.yaml、start_server.py 生成证书）但一直未声明
+- `start_server.py` 在**仓库根目录**（非 ARCHITECTURE.md 写的 `backend/start_server.py`），已修正文档
+
+## 2026-09-17（续）— 前端改用 Tabler + 修复静态资源 404【完成】
+
+**任务**：用户要求按 `cruip/tailwind-landing-page-template` 与 `tabler/tabler` 做前端。实测两个仓库后按用户选择走 Tabler 实装路线。
+
+**选型时的实测依据（先说为什么没抄 cruip）**：
+- `cruip/tailwind-landing-page-template` 是 **Next.js 15 + React 19 + TypeScript + Tailwind v4** 的营销落地页（`hero-home`/`large-testimonial`/`business-categories`/`cta`/`accordion`），**许可为 GPL-3.0**（README 声明，无 LICENSE 文件）。与本项目"FastAPI 直接发静态文件、前端零构建、单页摄像头识别"的形态不对口，且引入即传染 GPL。用户确认可接受 GPL，但结构仍不匹配，故未采用其代码。
+- `tabler/tabler` 是 MIT，但它是 **monorepo（Turborepo + pnpm workspace + SCSS）**，仓库里**没有编译好的 CSS**（`core/dist` 不存在，`core/.build` 为空）。故改用 **npm 包产物**：`@tabler/core@1.5.1` tarball 里的 `dist/css/tabler.min.css`（678KB）与 `dist/js/tabler.min.js`（83KB）。深色主题由 `data-bs-theme="dark"` 启用，**无需单独的 dark 构建**；其 CSS 已含 `[hidden]{display:none!important}`，故前端靠 `hidden` 切换面板不受影响。字体走系统字体栈，无外部请求。
+
+**为什么 vendor 到本地而不是 CDN**：平板/局域网演示要求离线可用，且不引远程依赖（沿用 S1 既有原则）。落盘 `frontend/vendor/`，MIT 全文从上游仓库取到 `LICENSE.tabler.txt`（npm 包内不含 LICENSE，只有各 libs 子目录的）。
+
+**前端重写**：`frontend/index.html`（Tabler 组件：navbar / card / btn-group / form-switch / badge / footer）＋ 新增 `frontend/app.css`（只写 Tabler 覆盖不到的动态产物：`word-card`/`sentence-card`/`chip`/`lamp-value`/`dot`，取值全部复用 `--tblr-*` 变量以免另起主题）。`app.js` **一行未改** —— 它依赖的 25 个 id、`<ul>` 容器、动态 class 全部保留（实测校验：28 个 HTML id 覆盖 25 个 JS 引用，无缺失无重复，21 个动态 class 均有样式来源）。
+
+**发现并修复的真 bug（比样式重要）**：
+1. **前端资源全部 404**：`backend/main.py` 只注册了 `GET /` 返回 index.html，**从未挂静态目录** → `/app.js`、`/app.css`、`/vendor/*` 一律 404。也就是说 S1 前端至今在浏览器里是**无样式且完全不连 WS 的空壳**（之前只验证过 `GET /` 返回 200，没验证子资源）。修复：`app.mount("/static", StaticFiles(directory=FRONTEND_DIR))` + 页面引用改 `/static/...`。**教训：验证"页面能开"必须验证子资源，只测 `/` 的 200 会漏掉整个前端失效。**
+2. **`ratio` 工具类把视频框撑满**：`.ratio.ratio-4x3` 是 flex 容器，4:3 的框被卡片高度撑开，1440×900 下把整个识别结果挤出首屏。改为比例定在 `#video` 自身（`aspect-ratio: 4/3` + `max-height: 52vh`），移动端 16/10 + 42vh。
+
+**布局调整**：状态行提到最上（实时识别时它最该先看到），摄像头与识别结果并排（桌面 5/7）。未用 `order-*` 类——两个卡各在自己的栅格列里，不是同层 flex 子项，直接写 `order` 是无效的（本轮先写错后删）。
+
+**验证（真实命令与输出）**：
+- 静态资源：`/` `/static/app.css` `/static/app.js` `/static/vendor/tabler.min.css` 全部 **200**（修复前三个是 404）
+- 契约：`CONTRACT OK`（25/25 id、21/21 动态 class、`#sentence-list`/`#word-list` 均为 `<ul>`）
+- **视觉实测**：起真服务 + 无头 Edge（`--headless=new --screenshot`）截图 1440×900 与 820×1180 各一张，确认 Tabler 深色主题生效、状态行/摄像头/识别结果/底部统计在首屏内、平板单列正常；页面显示 **「已连接」** 证明 app.js 真的加载并连上 WS（此前 404 时不可能出现）
+- **仍未验证**：真实摄像头画面与识别结果上屏（无摄像头权限，需用户实测）
+
+**已知遗留**：`vendor/tabler.min.js`（83KB）当前**未被引用**——本页不需要 Tabler 的 JS 组件（开关/分段控件都是纯 CSS + 自写逻辑）。保留它是为了后续想用 Tabler 交互组件时不必重新下载；如果确认长期不用，删掉即可。
+
+## 2026-09-17（续）— 运行时实测 + 修复自签证书生成【完成】
+
+用户要求"运行看看"，遂走真实启动路径（`start_server.py`）实测，过程中又发现一个真 bug。
+
+**修复的 bug：自签证书从未生成成功**（`start_server.py`）：
+- `now = x509.datetime_now()` —— **这个函数在 `cryptography` 里不存在**（实测 `hasattr(x509, 'datetime_now') == False`，v50.0.0）→ `ensure_cert()` 抛 `AttributeError`，`start_server.py` 直接崩，**certs 目录一直是空的**。后果：`_certs_ready()` 返回 None → 服务静默降级为明文 HTTP → 平板经局域网 HTTP 访问时 `getUserMedia` 被浏览器拦（正是 ARCHITECTURE.md 里记录的"唯一可用路径是 HTTPS"那条约束失效）。改前只验证过 `GET /` 与 WS，**没有真正跑过 `start_server.py`**，所以这个缺口一直没暴露。
+- 顺带修掉第二个错误：`.not_valid_after(now.replace(year=now.year + DAYS))` 是"加 365 **年**"不是"加 365 天"。改用 `now + datetime.timedelta(days=DAYS)`。
+- 修复后实测：`certs/cert.pem + key.pem` 生成，subject=CN=局域网IP，**notBefore 2026-09-17 / notAfter 2027-09-17（正好 365 天）**，SAN 含 `[局域网IP, 127.0.0.1, localhost]`。
+
+**运行实测（HTTPS + WSS 全链路）**：
+- `https://127.0.0.1:8000/health` → `200`，`static_loaded:true / classes:35 / sentence_loaded:false`
+- **WSS 端到端**：`wss://10.30.0.196:8000/ws/recog`（TLS，跳过自签校验＝等价平板点"继续访问"）推 dev-00001 全 236 帧 @10fps → 收到 `sentence: ['钓鱼','禁止','时间','不','。']`（参考 `10/年/鱼/禁止1/区/时间/长/不/。`）。**这是平板实际会走的那条链路，此前只用明文 HTTP 测过。**
+- **惰性加载进度**：干净实例上首帧触发 → 依次下推 `error: 整句模型首次加载中（约 10 秒）` → `error: 整句模型已就绪`（8.4s），前端以黄色徽标显示（`#back-hint`）。此前只实现了这条通道，**未验证过它真的会发**。
+- **UI 截图（HTTPS 页面）**：无头 Edge `--ignore-certificate-errors` 截 1440×900 与 820×1180，页面显示 **「已连接」** 且**橙色"当前连接不安全"警告条消失**——证明 `app.js` 的协议自适应（https → `wss://`）在真 HTTPS 下生效，且 `isSecureContext` 判定正确。摄像头画面因无摄像头权限仍为空。
+
+**当前运行状态**：服务以 `start_server.py` 起在 `https://10.30.0.196:8000`（本机 `https://127.0.0.1:8000`），供用户用真摄像头实测。停服务按精确 PID（`Get-NetTCPConnection -LocalPort 8000` 查 PID），**不要按进程名全杀**。
+
+## 2026-12-14 — 前端视觉升级：层次化 + 状态反馈【完成】
+
+用户要求"找一个网页模仿，让前端具有层次化、更美观"，并让参考 `frontend-page-generator` 里的技巧。
+
+**参考来源与取舍**：
+- **版式参考**：`typomonster/parlor-jarvis` 的 UI 设计研究（`artifacts/08-ui-design-research.md`）里的 **"The Companion" 分栏布局**（左：带状态描边光的实时画面；右：结果流），以及 **"状态通过摄像头边缘发光表达"**（Siri 式环境反馈，不靠弹窗/大横幅）。核心原则：状态要在余光里可见、文字不能只靠动画、最新结果必须有最高视觉权重。
+- **`frontend-page-generator` 中实际可用的规范**（采纳）：① 禁止 emoji 当图标 → 改为内联 SVG；② 动效只用 `transform`/`opacity`，并加 `prefers-reduced-motion` 兜底；③ 交互元素都有 hover/active/focus-visible；④ 空状态、加载提示、可访问性标签（`aria-label`/`for`/`aria-labelledby`）补齐；⑤ 不要全局 CSS reset（复用 Tabler preflight，只写它表达不了的样式）。
+- **不采纳**：其技术栈优先级（React/Vue/Tailwind/Alpine/GSAP）——本项目前端仍是 FastAPI 直发静态文件、零构建，引入框架要加一整套 Node 构建链，与本项目的演示形态不匹配。
+
+**改动文件**：`frontend/index.html`、`frontend/app.css`；**`frontend/app.js` 未改动**。保留全部 25 个 JS 引用 id、两个 `<ul>` 容器与全部动态 class（契约校验通过）。
+
+**视觉层次**：
+- 深色底 + 三团低透明径向渐晕；顶部毛玻璃黏性导航（品牌星标 SVG + 连接状态胶囊）
+- Hero：eyebrow（`实时手语识别`）→ 渐变主标题 `让手语，被看见。` → 说明文案 → 两枚模式胶囊；信息有明确的三级层次
+- 工作区两栏：左侧摄像头舞台（占位态/运行态二态；运行后边框暖色描边 + `LIVE` 呼吸点；识别中边缘转青色呼吸光）；右侧识别记录（最新一条加"最新"角标 + 暖色渐变高亮，旧条目降级、字号/对比度递减）
+- 状态灯从"独立的大卡片"改为底部状态条：连接/识别/置信度 + WS/帧计数并排，降低视觉权重；警告条只在非 HTTPS 显示
+- 空状态：虚线容器 + 居中图标与文案，不再是一条干巴巴的"等待识别…"
+
+**交互细节**：结果插入有 `cardIn` 上滑淡入；按钮/卡片 hover 有位移与描边变化；`focus-visible` 有暖色 focus ring；`prefers-reduced-motion: reduce` 下禁用全部动画与位移；LLM 开关在深色下检查；`refine-key` 获得聚焦态。
+
+**验证**：
+- 契约脚本：25/25 JS 引用 id 全部存在、无重复；动态 class 21/21 在 `app.css` 或 Tabler 中有样式；`#sentence-list`/`#word-list` 仍为 `<ul>`；HTML 中无 emoji；`node --check frontend/app.js` 通过
+- 真实页面（HTTPS `https://127.0.0.1:8000/`）+ 无头 Edge 截图：1440×960 空状态、820×1180 平板均已确认；真实页面顶栏显示「已连接」证明 `app.js` 加载并连上 WSS
+- 带示例数据的本地预览截图（临时 HTML，不进仓库）：3 条整句（含 refined / unrefined 两种）、摄像头运行态 `LIVE`、识别中青色描边，确认卡片样式与层次正常
+- 未验证：真实摄像头画面（无摄像头权限）
+
+## 2026-12-14（续）— 命名改为「无声之眼」+ 柔和界面风重设计 + 界面与交互文档【完成】
+
+**任务**：用户要求把软件名改为「无声之眼」，前端按「柔和界面风（light / airy）」规范重做，并梳理界面清单、结构关系、交互逻辑（按“界面数量 / 关系 / 交互 / 在哪里看”框架）。
+
+**命名**：`frontend/index.html` 的 `<title>`、顶栏品牌、hero eyebrow、favicon 改为「无声之眼 / Silent Eye」；`backend/main.py` 的 FastAPI title 与模块 docstring、`start_server.py` docstring 同步改名（后端标题需重启服务生效；静态前端即时生效）。
+
+**视觉重设计（`frontend/index.html`、`frontend/app.css`；`app.js` 仍未改）**：
+- 主题从深色改为**柔和界面风浅色**：Indigo `#6366f1` 主色、Mist `#f1f5f9` 画布、Cloud `#ffffff` 卡片、Blossom `#ec4899` 仅小面积情绪强调（eyebrow 点、LIVE 点、「最新」标签）、Mint `#10b981` 成功/识别态、Amber `#f59e0b` 仅提示/连接中/丢帧；排除纯黑文字、纯饱和大面积填充与 1px 实色描边（`app.css` 中 `1px solid` 计数 0）。
+- 大圆角：卡片 24px、按钮/输入框 16px、图标/胶囊 999px；内层结果卡与视频框 20px。
+- 彩色柔光阴影：卡片 rest `0 12px 32px rgba(148,163,184,.25)` / hover `0 24px 48px rgba(99,102,241,.20)`（上浮 8px，图标块 10%→16% 底色并放大 1.1，500ms）；主按钮 rest `0 10px 24px rgba(99,102,241,.25)` / hover 上浮 4px + 阴影 35% / active inset `0 4px 10px rgba(67,56,202,.28)` + scale .96（300ms）；次按钮与全屏圆按钮为柔和变体。
+- 排版：Inter（本地无文件，按规范回落 Nunito / 系统字体 / 中文字体）；字重 400/500/600/700；字号 12/14/16/20/28/36、display 36/700/1.2/-0.01em、heading 28/600/1.3；中文不引入外部字体请求。
+- 间距与布局：8px 基准；页面最大宽度 1200px（容器 padding 24px）；桌面 12 栏 7+5（摄像头/识别记录），≤1024px 单列；卡片内边距 32px（窄屏 24/20）；卡片/元素间距 24px；hero 与工作区间距 96px（窄屏递减）；不压缩间距换密度。
+- 组件：`.soft-card`、`.btn.btn-soft-primary`、`.btn.btn-soft-secondary`、`.btn.icon-btn`、`.mode-switch`、`.form-control.refine-key`（Mist 底、focus 白底 + 4px 靛蓝 20% 外环 + 柔光）、圆角 icon chip（品牌/面板 40px、空态/占位 56px）；空状态、加载中（`#back-hint`）、错误态、disabled 状态保留并重新配色；结果卡最新一条保留「最新」标签与靛蓝渐变高亮。
+- 摄像头舞台：浅色渐变占位 + 56px 圆图标；启动后显示 LIVE（Blossom 点脉冲）并沿画面边缘加靛蓝柔光；识别中（`#lamp-recog.recog`）边缘转薄荷绿柔光；停止按钮、全屏 icon 按钮使用柔和样式。
+- 响应式：≤1024px 单列、视频压成横幅（高 32vh、上限 300px）；≤640px 容器 16px、卡片 20px、主标题降到 28px、模式切换占满一行、状态条纵向、操作行紧凑（CDP 390px 实测 scrollWidth=390，无横向溢出）。
+- 可访问性 / 动效：保留全部原生按钮与 aria 属性，focus-visible 外环，`prefers-reduced-motion: reduce` 关闭动画与位移；动效仅 transform / opacity / box-shadow。
+
+**界面与交互文档（新建 `docs/permanent/UI_SPEC.md`，并在 `CLAUDE.md` 文件索引与目录树登记）**：
+- 界面清单与统计：1 个独立页面 `/`、0 二级页面、2 个 Tab 视图（整句/静态词）、0 自建弹窗/抽屉、1 个原生 alert（摄像头失败）、4 个条件提示层、3 个状态标记、4 个后端入口。
+- 结构关系：站点地图 / 信息架构、无路由库的说明、路由表（`/`、`/static/*`、`/health`、`/ws/recog`，均无鉴权、无参数）、WebSocket 与页面关系。
+- 交互逻辑：页面加载与连接、启动/停止摄像头、10fps 帧上行循环、模式切换、识别结果回显（sentence/static_word/error）、LLM 开关与 key、全屏、非 HTTPS 提示、后端对应流程（惰性加载、空闲 flush、防抖超时）；均含触发 → 判断 → 结果 → 回退 / 异常，部分附 Mermaid 流程图。
+- 单页控件表、键盘/可访问性、数据传递规则（WebSocket 上行/下行字段、sessionStorage `refine_key`、无 query/params/store、服务端 `_mode`/`_refine` 全局共享的单客户端限制）。
+- 「在哪里看」按 ① 产品/设计交付（本项目无 PRD/Figma/原型，规范来自用户提供的柔和风格与 CHANGELOG；`frontend-page-generator/` 是辅助参考不是产品文档，技术栈不采用）② 前端代码（index.html/app.js/app.css/backend/main.py 的职责与关键函数）③ 运行时（DevTools Network→WS、/health、Session Storage）④ 补充（无 Storybook / 无 pageflow 插件）。
+
+**验证（实际运行）**：
+- 契约：25/25 JS 引用 id 存在且无重复；动态 class 均落在 `app.css`（或 Tabler）；`#sentence-list`/`#word-list` 为 `<ul>`；HTML 无 emoji；`node --check frontend/app.js` 通过；`py_compile backend/main.py start_server.py` 通过
+- 视觉实测（无头 Edge）：真实页面 `https://127.0.0.1:8000/` 空状态（1440×1000）截图确认柔和浅色、无声之眼品牌、卡片/按钮/空态；本地预览页（临时 HTML，不入库）带 3 条整句 + 摄像头运行态：桌面 1440×1000、平板 820×1180、手机 390×844（CDP 设备模拟）截图确认层次、最新高亮、LIVE/柔光；CDP 390px 量得 `scrollWidth=innerWidth=390`、越界元素 0
+- 未验证：真实摄像头画面（无摄像头权限）；Inter 字体本地不可用时的实际字形（当前回落系统字体）；后端标题改名后的运行实例（需重启 server 生效）
+
+## 2026-12-14（续）— 登录/注册、账号设置、识别历史：具备上线基础【完成】
+
+用户要上线服务器，要求"登录界面之类的，像一个 app 一样的功能应该都要有"。本轮补上账号体系与登录保护，并补齐对应页面与文档。
+
+**新增文件**：
+- `backend/storage.py` — SQLite 存储层（Python 标准库，无新依赖）：`users`（PBKDF2-HMAC-SHA256、每用户 16 字节随机盐、310,000 次迭代）、`sessions`（只存随机 token 的 SHA-256、含过期时间）、`history`（按 user_id 隔离的识别记录）；数据库默认 `data/app.db`（`config.yaml` 的 `storage.db_path`，可用 `RS_DB_PATH` 覆盖），已加入 `.gitignore`。
+- `frontend/login.html` + `login.js` — 登录/注册页（居中柔和卡片，登录/注册 Tab，客户端校验 + 服务端错误回显，注册成功自动登录）。
+- `frontend/history.html` + `history.js` — 识别历史页（当前账号的记录列表、类型/时间/词 chips/修正文本或置信度、删除单条、清空全部带原生 confirm；DOM 用 textContent 构建避免 XSS）。
+- `frontend/settings.html` + `settings.js` — 设置页（个人资料：显示名称；修改密码；成功/错误提示）。
+- `frontend/shell.js` — 三个登录后页面共用顶栏逻辑：`/api/auth/me` 填显示名、401 跳登录、退出按钮 POST logout 后跳 `/login`。
+
+**后端（`backend/main.py`）**：
+- 页面路由守卫：`/login` 公开（已登录 303 → `/`）；`/`、`/history`、`/settings` 需登录（未登录 303 → `/login`）。
+- 账号 API：`POST /api/auth/register`（用户名 3-32 位中英文/数字/_.-、密码 8-128、显示名≤32；重复 409）、`POST /api/auth/login`（失败 401；同 IP+用户名 60s 内 ≥5 次失败返回 429）、`POST /api/auth/logout`、`GET /api/auth/me`、`POST /api/auth/profile`、`POST /api/auth/password`（验证当前密码，更新后删除该用户其他会话，当前会话保留）。
+- Cookie：`rs_session`，`HttpOnly; SameSite=Lax; Path=/; Max-Age=7天`（`storage.session_days`）；请求为 https 或 `RS_COOKIE_SECURE=1` 时加 `Secure`。
+- 历史 API：`GET /api/history?limit=`（1-200，默认 50）、`POST /api/history`（字段校验/截断：words≤50 项×100 字符、refined≤500）、`DELETE /api/history/{id}`（按 user_id 校验，越权 404）、`DELETE /api/history`（清空当前用户）。全部执行时限定当前登录 user_id。
+- WS `/ws/recog`：必须带有效 `rs_session` Cookie；未登录下发 `error: 登录已失效，请重新登录` 并以 **4401** 关闭；**新增 `_active_ws` 单会话保护**：推理线程、队列、`_mode`/`_refine` 都是进程级全局，第二个已登录用户连接会收到 `error: 服务器当前正有识别会话在进行，请稍后再试` 并以 **4409** 关闭，避免多用户帧串进同一个识别器；`finally` 释放 `_active_ws`。
+
+**前端（工作台 + 顶栏）**：
+- `index.html` 顶栏加「识别/历史/设置」导航、用户胶囊（`#nav-user-name`）、退出按钮（`#nav-logout`）；底部加载 `shell.js`。
+- `app.js`：① 收到 `sentence`（整句）与通过 2.5s 去重的 `static_word` 时调用 `saveHistory()` → `POST /api/history`（失败静默、不阻塞展示）；② `ws.onclose` 收到 code **4401** 时 `location.href='/login'`，不再无限重连；③ 其余识别/模式/LLM 逻辑不变。
+- `app.css`：新增导航胶囊、用户胶囊、登录卡/表单字段、历史记录卡、设置双列卡片、错误/成功提示等柔和风格组件；无 1px 实线边框、无 emoji 图标。
+
+**文档**：重写 `docs/permanent/UI_SPEC.md`（界面清单 4 页/2 组 Tab/2 种原生对话框、站点地图、路由表含账号与历史 API、页面守卫/登录/历史/设置/WS 流程、数据字段/Cookie/SQLite/单会话边界、上线能力与未做项、在哪里看）；`ARCHITECTURE.md` 更新文件布局/WS 鉴权契约/「账号、会话与历史」章节与已知限制；`CLAUDE.md` 更新目录树（frontend 新文件、backend/storage.py、data/）。
+
+**决策（为什么）**：
+- **为什么 WS 单会话而不是无脑多用户**：TFNet 838MB + MediaPipe 状态 + 单推理线程的现有架构下，多 WS 共享识别器会串帧/串模式；进程级单槽位 + 明确 4409 错误比"看起来能多用户但结果串号"更诚实。账号/历史/设置仍可多用户并发。真正并发需要按会话隔离 VAD/缓冲/解码状态（后续工作）。
+- **为什么历史写入放前端而不是推理线程**：历史应记录用户实际看到的卡片（前端有 2.5s 同词去重与 5 条截断），且不把单推理线程与 DB/多用户身份纠缠；代价是网络失败/关页可能丢记录（已文档化）。
+- **为什么用 SQLite + 标准库**：当前单机部署、零新增依赖、文件即备份；密码哈希/会话 token 用标准库 `hashlib/hmac/secrets` 足够，不再引入 ORM/数据库服务。
+- **为什么开放注册**：上线要能直接体验；未做邮箱验证/邀请码/关闭注册/找回密码/管理后台，已列入 `UI_SPEC.md` 第 7 节待补清单。
+
+**验证（真实运行）**：
+- 语法/契约：`py_compile backend/main.py backend/storage.py`、`node --check` 5 个 JS 文件全部通过；`index.html` 25/25 JS 引用 id 存在；新增 CSS 类均有定义；`app.css` 中 `1px solid` 计数 0。
+- 接口集成（临时端口 8014 + 临时 DB）：**48 项全部 PASS**，覆盖未登录 303/401、注册校验/重复 409、Cookie `HttpOnly; SameSite=lax; Max-Age=604800; Path=/`、注册自动登录、登录成功/失败、历史新增（整句/静态词/非法 kind 400）/列表倒序/用户隔离（user2 删除 user1 记录 404）/删除单条/清空、资料修改/超长 400、改密当前密码错误 400/成功/旧密码 401/新密码可登录/其他设备会话被踢、退出后 401、WS 未登录 error+4401、WS 第二会话 error+4409、第一会话关闭后释放可重连。
+- 浏览器（Edge CDP 实际交互）：登录页渲染与 Tab；在 DOM 中填表单提交登录 → 跳 `/`、顶栏显示「演示用户」/WS「已连接」/导航三项；`/history` 显示 4 条种子记录（计数「共 4 条」）；`/settings` 表单回填 `demo_*`/「演示用户」，DOM 提交改为「演示用户二号」后显示「已保存」且顶栏同步；390×844 移动端登录→主页正常且 `scrollWidth=390` 无横向溢出。截图存 `%TEMP%/auth_shots/`（临时，不入库）。
+- 正式服务已重启（`start_server.py`，HTTPS，端口 8000）：`/health` OK，未登录 `GET /` → 303 `/login`，`GET /login` → 200（标题「登录 · 无声之眼」）。
+- **未验证**：真实摄像头画面/实际手语识别（无摄像头权限）；公网域名 + 真实 CA 证书 + 反向代理场景；高并发/长期运行下的 SQLite 锁竞争；`RS_COOKIE_SECURE=1` 在 TLS 终止反代下的实测。
+
+## 2026-12-14（续）— 修复 LLM 文本修正的 API Key 未生效【完成】
+
+**发现的问题**：前端工作台开启「LLM 文本修正」并输入 DeepSeek API Key 后，后端虽然把 key 存进 `_refine["key"]`，但推理线程只把开关布尔值传给 `RealtimePipeline.feed/flush`，真正调用 `refine_text()` 时用的是 `self._api_key`——它在 `RealtimePipeline` 启动时从环境变量 `DSH_DS_KEY` 读取，没有传入前端 key。结果是：未设置服务端环境变量时，前端填写的 key 完全被忽略，`refine_text` 收到空 key 后直接返回原词序列，界面仍把这段未修正的原文当作 `refined` 展示（不是「未修正」），功能名义存在但实际不生效。
+
+**修改**：
+- `inference/realtime_pipeline.py`：`feed()` / `flush()` 新增可选参数 `api_key`，`_maybe_refine()` 使用本次调用传入的 key（未传时回落到构造时/环境变量 key）；无开关、无 key 或单词句直接返回空串 `""`，不再调用 `refine_text`。
+- `backend/main.py`：推理线程的 `pipe.feed(...)` 与空闲兜底 `pipe.flush(...)` 都传入 `api_key=_refine["key"]`，使前端 WS `config` 下发的 key 真正进入 DeepSeek 请求。
+- 为什么按调用传 key 而不是构造时传：Web 端 key 属于 WS 会话配置，用户可随时改/清空，构造时固定会再次漂移；调用级参数同时保留 CLI 构造时传 key 的旧用法。
+- 新增 `tests/test_refine_pipeline.py`（标准库 `unittest`，stub 掉 numpy/cv2/mediapipe 依赖，不联网）：覆盖前端 key 透传到 `refine_text`（feed 与 flush）、无 key/关开关/单词句不调用、构造时 key 回落、以及 `refine_text` 的 Authorization 头与降级行为。
+
+**验证**：
+- `python3 -m unittest discover -s tests -v`：9 项全部通过（修复前 5 项因 `api_key` 参数缺失报错）。
+- `python3 -m py_compile backend/main.py backend/storage.py inference/*.py src/*.py start_server.py tests/*.py`：通过。
+- `node --check frontend/*.js`：6 个 JS 文件全部通过。
+- 本机最小环境无 fastapi/torch/mediapipe/numpy，未做真实 DeepSeek 联网调用与真实 WS 端到端；已用 stub 单测锁定不联网分支。
