@@ -53,6 +53,10 @@ checkpoints/
 # 临时 / 日志
 *.log
 logs/
+inference/_sentence_results.csv
+
+# 本地运行数据库（账号/会话/识别历史，含密码摘要，绝不入库）
+data/
 YOLOv8/mnist_jpg/
 YOLOv8/runs/
 YOLOv8/mnist/

@@ -107,6 +107,7 @@
 
 ### 1. 特征提取 — MediaPipe Hands
 - 仅使用 MediaPipe Hands（非 Holistic），省掉全身 33 点计算
+- **IMAGE 模式实测耗时（2026-09-17 复测，真实视频帧）**：92ms/帧 @640×480、75ms @256×256；无人手的空帧仅 ~33ms（有无手决定是否跑完整 landmark 模型）。此数字是整句模式的性能上限来源，见 v2 章节
 - 输出：左手 21 点 + 右手 21 点，每点 (x, y, presence)
 - 缺点级处理：
   - **置信度清洗**：`presence < 0.6` 的关键点坐标置零
@@ -263,37 +264,90 @@ Phase 5 旁路 YOLO 静态手势权重已训好（L1290 mAP50=0.985），但主�
 
 ## 分阶段落地
 
-| 阶段 | 内容 | 验证目标 |
-|------|------|---------|
-| **S1 本次样品** | 只接旁路 YOLO：帧→YOLO→35类→防抖→前端显示 | 验证 `l1290 best.pt` 实际效果 |
-| S2 | 接主路：MediaPipe→84d→滑动窗口→BiLSTM+CTC→句子 | 验证 64.24% 模型推理（顺带完成 Phase 4） |
-| S3 | 仲裁层融合双路 + config.yaml | 完整产品雏形 |
+| 阶段 | 内容 | 状态 |
+|------|------|------|
+| **S1** | 只接旁路 YOLO：帧→YOLO→35类→防抖→前端显示 | **已完成**（2026-08-02），验证了 `l1290 best.pt` |
+| **整句主路** | VAD 切句 → TFNet 整句 → 可选 LLM 通顺化，作为**默认模式** | **已完成**（2026-09-17，取代原 S2 计划） |
+| **S3** | 仲裁层双路融合（并行而非前端切换） | 未做 |
 
-S1 文件布局（新代码放项目根目录，不混入 TFNet-main/）：
+**与原计划的偏差（为什么）**：原 S2 计划接关键点主路（MediaPipe→84d→滑动窗口→BiLSTM+CTC，顺带完成 Phase 4）。实际改为接 2026-08-22 研究出的「VAD + TFNet 整句」链路——关键点主路的 ~64% 是模态信息上限（已由多轮实验确认），接进 Web 只是把低天花板搬上界面。**关键点主路至今仍未接入 Web。**
+
+实装文件布局（新代码放项目根目录，不混入 TFNet-main/）：
 
 ```
-backend/
-  main.py            # FastAPI 入口 + WS 路由
-inference/
-  static_yolo.py     # YOLO 静态分类封装（读 l1290 best.pt）
-frontend/
-  index.html         # 页面 + 摄像头采集
-  app.js             # WS 客户端 + 渲染
-requirements.txt     # + fastapi uvicorn websockets（新增依赖）
+backend/main.py               # FastAPI 页面守卫 + 账号/历史 API + WS 鉴权/单会话 + recog-infer 线程
+backend/storage.py            # SQLite（users/sessions/history）、PBKDF2 密码、会话 token 哈希
+                              #   挂载 /static → frontend/（缺这行前端资源全 404，详见下方"已知限制"）
+inference/realtime_pipeline.py    # 整句主路入口（VAD→TFNet→可选 LLM）
+inference/sentence_recognizer.py  # SentenceVAD + 流式 SentenceRecognizer
+inference/tfnet_recognizer.py     # TFNet 权重封装 + CTC 贪心解码
+inference/static_yolo.py          # 旁路静态词（35 类 + 防抖）
+inference/runtime_config.py       # config.yaml 加载 + 项目根推导
+frontend/index.html + app.js      # 工作台（需登录）：摄像头/识别/LLM/结果/状态 + 历史写入
+frontend/login.html + login.js    # 登录/注册页（公开）
+frontend/history.html + history.js # 识别历史页（需登录）
+frontend/settings.html + settings.js # 设置页（需登录）：显示名称/修改密码
+frontend/shell.js                 # 公共顶栏：用户显示名 / 退出 / 401 跳登录
+frontend/app.css                  # 柔和界面风（light）token 与全部页面组件样式（覆盖 Tabler 主题）
+frontend/vendor/                  # Tabler v1.5.1 本地 vendor（MIT）+ LICENSE.tabler.txt（基础 reset/表单）
+config.yaml                       # 权重路径、VAD/防抖、feed_stride、refine、storage.db_path/session_days
+data/app.db                       # 本地 SQLite（账号/会话/历史，含密码摘要；gitignore，不入库）
+start_server.py                   # 一键启动（自签证书 + HTTPS），在仓库根目录
 ```
 
-## S1 接口契约（草稿）
+**前端样式来源**：页面视觉为「柔和界面风」（light；Indigo/Mist/Cloud 等 token、24px 卡片圆角、彩色柔光阴影、宽留白），全部定义在 `frontend/app.css`；Tabler `@tabler/core@1.5.1`（MIT，本地 vendor 不走 CDN）仅提供基础 reset / 表单样式，主题已被覆盖为浅色柔和。Tabler CSS 自带 `[hidden]{display:none!important}`，故靠 `hidden` 切换面板可靠。`vendor/tabler.min.js` 已下载但**当前未引用**（本页不需要其 JS 组件）。界面清单、结构关系与交互逻辑见 `docs/permanent/UI_SPEC.md`。
 
-- **上行**：`WS /ws/recog`，客户端发 `{type:"frame", data:"data:image/jpeg;base64,...", ts:...}`
-- **下行**：`{type:"static_word", word:"你好", conf:0.92, ts:...}`（S2 再加 `{type:"sentence", text:"...", ts:...}`）
-- YOLO 防抖：同类别连续 ≥N 帧才输出（防抖参数在 config.yaml）
+## WS 接口契约（实装）
+
+- **鉴权**：需有效 `rs_session` Cookie（HttpOnly）；未登录 → 下发 `error` 后 `close(4401)`，前端跳 `/login`，不重连。
+- **单会话**：推理状态为进程级全局，`_active_ws` 保证同一时刻仅一个活跃识别会话；被占用时下发 `error` 后 `close(4409)`。模型未加载则 `close(1013)`。
+- **上行**：`WS /ws/recog`
+  - `{type:"frame", data:"data:image/jpeg;base64,...", ts}` — 10fps，480p JPEG q0.6（实测 ~33KB/帧）
+  - `{type:"mode", mode:"sentence"|"static"}` — 默认 `sentence`；模式按会话保持
+  - `{type:"config", refine:bool, api_key:str}` — LLM 开关与 key（仅存内存，不落盘不日志）
+- **下行**：
+  - `{type:"sentence", words:[...], refined:"...", ts}` — `refined` 空串＝未修正（正常降级）
+  - `{type:"static_word", word, conf, ts}`
+  - `{type:"error", msg}` — 登录失效/会话占用/模型加载进度与推理异常（同错 5s 内只发一条，防逐帧刷屏）
+- 模式是**前端切换**，非并行融合（S3 才做仲裁）
+
+## 账号、会话与历史（2026-12-14 追加）
+
+- **页面**：`/login`（公开，登录/注册）、`/`（需登录）、`/history`（需登录）、`/settings`（需登录）。未登录访问受保护页面 `303 → /login`；已登录访问 `/login` `303 → /`。完整页面清单/流程详见 `docs/permanent/UI_SPEC.md`。
+- **账号 API**：`POST /api/auth/register|login|logout|profile|password`、`GET /api/auth/me`。密码存 PBKDF2-HMAC-SHA256（随机盐、310k 迭代）；会话 token 随机生成，DB 只存 SHA-256；Cookie `rs_session` 为 `HttpOnly; SameSite=Lax; Path=/; Max-Age=7d`，HTTPS 或 `RS_COOKIE_SECURE=1` 时加 `Secure`；登录失败同 IP+用户名 60s 内 ≥5 次返回 429。
+- **历史 API**：`GET/POST/DELETE /api/history`、`DELETE /api/history/{id}`，均按当前登录 user_id 隔离；记录由工作台前端在结果卡片入列时通过 `fetch` 写入（写入失败静默，不阻塞展示）。
+- **存储**：`backend/storage.py` + SQLite `data/app.db`（表 users / sessions / history）；`config.yaml` 的 `storage.db_path` / `storage.session_days`，可用 `RS_DB_PATH` 覆盖数据库路径。`data/` 已加入 .gitignore。
+- **多用户边界**：账号/历史/设置页面可多用户并发；**识别（WS）仍为全局单会话**（第二个连接 4409），因为推理线程/队列/识别器状态未按会话隔离。要真并发需重构推理会话状态。
+
+## 性能约束与实测（2026-09-17）
+
+| 项 | 实测 | 影响 |
+|----|------|------|
+| MediaPipe IMAGE 模式 | **92ms/帧 @640×480**（真实视频帧）、75ms @256×256；无人手的空帧仅 ~33ms | 处理上限 ~11fps ≈ 前端 10fps 推流速率，**余量几乎为零** |
+| TFNet 整句前向 | 22-128ms（依窗口长度，RTX 5060） | 可接受，非瓶颈 |
+| TFNet 首载 | 10.2-10.8s（838MB 权重） | 故惰性加载；加载期经 `error` 通道告知前端 |
+| YOLO 静态推理 | ~17ms/帧（GPU） | 非瓶颈 |
+
+**降载决策：`config.yaml` 的 `sentence.feed_stride: 2`** — VAD 以 5fps 采样喂入（每 2 帧取 1 帧），让处理速率反超到达速率。实测 `[perf]` 日志队列深度恒为 0、平均 81ms/帧。
+**代价（必须记住）**：模型看到的手势采样率约为训练的 1/6（原 30fps → 5fps），识别召回下降（dev-00001 词数 5→3）。**拿满质量需给 MediaPipe 上 GPU delegate 或换更快检测器，属后续工作。**
+
+**空闲兜底**：VAD 靠"动→静 silence_frames 帧"切句，说完就停/视频末尾没有这段静默时本句会永远攒着（离线脚本是靠末尾显式 `flush()` 才拿到结果的）。后端在无新帧达 `sentence.idle_flush_s`(1.5s) 时主动 flush，并丢弃在途旧帧避免污染下一句。
+
+## 已知限制
+
+- **前端资源必须挂静态目录**：`backend/main.py` 早期只注册 `GET /` 返回 index.html，导致 `/app.js` `/app.css` `/vendor/*` 全部 404 —— 浏览器里是**无样式且不连 WS 的空壳**，而 `GET /` 一直返回 200。现已 `app.mount("/static", StaticFiles(FRONTEND_DIR))`，页面引用走 `/static/...`。**验证前端不能只测根路径。**
+- **整句模式是"说完再出"**：VAD 需静默 20 帧（10fps 下 2s）判定句末，再加推理 22-128ms 与可选 LLM 联网时间 → 秒级延迟。前端用静态文案说明，不做假的逐字输出
+- **浏览器实测**：离线（20 条 dev，WER 52.99%、平均切句 2.0）与 WS 端到端（推真实视频帧收到 `sentence`）已验证；UI 用无头 Edge 截图确认渲染（1440×1000 / 820×1180 / 390×844）；2026-12-14 追加用 Edge CDP 实测登录页、DOM 登录、工作台、历史/设置页、显示名称保存与移动端无横向溢出。**真实摄像头画面与识别结果上屏仍需用户实测**。
+- **LLM 修正默认关闭**：`text_refine.py` 用 DeepSeek 改写词序列，属 v1 约束（"不做语言模型校正"）之外的可选增强，默认不联网
+- `vendor/tabler.min.js`（83KB）当前未被引用，保留待后续使用 Tabler 交互组件
+- **账号系统边界**：开放注册（无邮箱验证/邀请码/关闭注册开关）、无找回密码/账号注销/管理后台、登录限流为单进程内存计数、无 CSRF token/CSP/HSTS；**识别 WS 全局单会话**（多用户仅账号/历史/设置可并发）。详见 `UI_SPEC.md` 第 7 节。
 
 ## 平板/局域网访问（S1 已实现）
 
 **核心约束**：`getUserMedia` 摄像头要求 **secure context**（HTTPS 或 localhost）。平板经局域网 `http://192.168.x.x:8000` 访问会被浏览器拦截摄像头。**唯一可用路径是 HTTPS**（自签证书，平板接受证书警告后可用）。
 
 - **访问方式**：平板浏览器打开 `https://<局域网IP>:8000`（当前 `192.168.1.8`），接受自签证书警告 → 启动摄像头即测
-- **证书**：`certs/cert.pem + key.pem`（自签，365 天），`backend/main.py` 检测存在即启用 HTTPS + 绑定 `0.0.0.0`；`start_server.py` 一键生成证书 + 启动
+- **证书**：`certs/cert.pem + key.pem`（自签，365 天），`backend/main.py` 检测存在即启用 HTTPS + 绑定 `0.0.0.0`；`start_server.py`（**在仓库根目录**）一键生成证书 + 启动
 - **前端 WS 自适应**：`app.js` 按页面协议选 WS URL——页面 https → `wss://location.host`，否则 `ws://`（保证 wss 与 https 同源，避免 mixed-content 拦截）
 - **前后端同源部署**：FastAPI 同时服务 `/`（静态页）和 `/ws/recog`（WS），避免跨源
 

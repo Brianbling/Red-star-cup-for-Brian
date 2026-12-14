@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>识别历史 · 无声之眼</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%23eef2ff'/%3E%3Cpath d='M18 9c6.6 0 11.8 4.3 13.7 8.4C29.8 21.7 24.6 26 18 26s-11.8-4.3-13.7-8.6C6.2 13.3 11.4 9 18 9Z' fill='none' stroke='%236366f1' stroke-width='1.8'/%3E%3Cpath d='M18 14l1.3 3.1L22.4 18.4l-3.1 1.3L18 22.8l-1.3-3.1L13.6 18.4l3.1-1.3L18 14Z' fill='%236366f1'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/tabler.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="app">
+
+<header class="app-topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M2.6 12c2.2-3.7 5.4-5.6 9.4-5.6s7.2 1.9 9.4 5.6c-2.2 3.7-5.4 5.6-9.4 5.6S4.8 15.7 2.6 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M12 8.1l1.2 2.7 2.7 1.2-2.7 1.2L12 15.9l-1.2-2.7L8.1 12l2.7-1.2L12 8.1Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>无声之眼</strong>
+        <span>Silent Eye · 实时手语识别</span>
+      </div>
+    </a>
+    <nav class="app-nav" aria-label="主导航">
+      <a href="/" class="nav-link">识别</a>
+      <a href="/history" class="nav-link active" aria-current="page">历史</a>
+      <a href="/settings" class="nav-link">设置</a>
+    </nav>
+    <div class="topbar-right">
+      <div class="user-chip" title="当前登录账号">
+        <span class="user-avatar" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="8" r="3.4"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>
+          </svg>
+        </span>
+        <span id="nav-user-name">我的账号</span>
+      </div>
+      <button id="nav-logout" class="btn btn-soft-secondary btn-nav" type="button">退出</button>
+    </div>
+  </div>
+</header>
+
+<main class="page-wrapper app-main">
+  <div class="shell">
+    <section class="page-head">
+      <div>
+        <span class="eyebrow"><span class="eyebrow-dot"></span> 云端记录</span>
+        <h1>识别历史</h1>
+        <p>登录账号后，整句与静态词的识别结果会自动保存在这里。</p>
+      </div>
+      <div class="page-head-actions">
+        <span class="page-count" id="history-count" hidden></span>
+        <button id="history-clear" class="btn btn-soft-secondary" type="button" disabled>清空全部</button>
+      </div>
+    </section>
+
+    <section class="soft-card history-card" aria-live="polite">
+      <p id="history-msg" class="form-error" role="alert" hidden></p>
+
+      <div id="history-empty" class="empty-hint" hidden>
+        <div class="empty-art" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 13V9a4 4 0 0 1 4-4h4M35 5h4a4 4 0 0 1 4 4v4M43 35v4a4 4 0 0 1-4 4h-4M13 43H9a4 4 0 0 1-4-4v-4"/>
+            <path d="M14 24c2.8-4.6 6.3-6.9 10-6.9s7.2 2.3 10 6.9c-2.8 4.6-6.3 6.9-10 6.9S16.8 28.6 14 24Z"/>
+            <circle cx="24" cy="24" r="2.6" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <strong>还没有识别记录</strong>
+        <span>在「识别」页启动摄像头，说一句手语或做一个静态手势，结果就会自动出现在这里。</span>
+        <a class="btn btn-soft-primary" href="/">去识别</a>
+      </div>
+
+      <ul id="history-list" class="history-list"></ul>
+    </section>
+  </div>
+</main>
+
+<script src="/static/shell.js"></script>
+<script src="/static/history.js"></script>
+</body>
+</html>

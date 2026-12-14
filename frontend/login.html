@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>登录 · 无声之眼</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='12' fill='%23eef2ff'/%3E%3Cpath d='M18 9c6.6 0 11.8 4.3 13.7 8.4C29.8 21.7 24.6 26 18 26s-11.8-4.3-13.7-8.6C6.2 13.3 11.4 9 18 9Z' fill='none' stroke='%236366f1' stroke-width='1.8'/%3E%3Cpath d='M18 14l1.3 3.1L22.4 18.4l-3.1 1.3L18 22.8l-1.3-3.1L13.6 18.4l3.1-1.3L18 14Z' fill='%236366f1'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/tabler.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="app auth-page">
+
+<header class="app-topbar auth-topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="/login">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M2.6 12c2.2-3.7 5.4-5.6 9.4-5.6s7.2 1.9 9.4 5.6c-2.2 3.7-5.4 5.6-9.4 5.6S4.8 15.7 2.6 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M12 8.1l1.2 2.7 2.7 1.2-2.7 1.2L12 15.9l-1.2-2.7L8.1 12l2.7-1.2L12 8.1Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>无声之眼</strong>
+        <span>Silent Eye · 实时手语识别</span>
+      </div>
+    </a>
+    <span class="topbar-tag">CSL 手语实时识别</span>
+  </div>
+</header>
+
+<main class="page-wrapper app-main auth-main">
+  <section class="soft-card auth-card">
+    <div class="auth-head">
+      <span class="panel-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M2.6 12c2.2-3.7 5.4-5.6 9.4-5.6s7.2 1.9 9.4 5.6c-2.2 3.7-5.4 5.6-9.4 5.6S4.8 15.7 2.6 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M12 8.1l1.2 2.7 2.7 1.2-2.7 1.2L12 15.9l-1.2-2.7L8.1 12l2.7-1.2L12 8.1Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <h1>欢迎回来</h1>
+      <p>登录「无声之眼」，开始实时手语识别。</p>
+    </div>
+
+    <div class="mode-switch auth-tabs" role="tablist" aria-label="登录或注册">
+      <button id="tab-login" type="button" class="mode-btn active" role="tab" aria-selected="true" aria-controls="login-form">登录</button>
+      <button id="tab-register" type="button" class="mode-btn" role="tab" aria-selected="false" aria-controls="register-form">注册</button>
+    </div>
+
+    <form id="login-form" class="auth-form" novalidate>
+      <label class="field">
+        <span class="field-label">用户名</span>
+        <input id="login-username" class="form-control soft-input" type="text" name="username" autocomplete="username" placeholder="输入用户名" required>
+      </label>
+      <label class="field">
+        <span class="field-label">密码</span>
+        <input id="login-password" class="form-control soft-input" type="password" name="password" autocomplete="current-password" placeholder="输入密码" required>
+      </label>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <button id="login-submit" class="btn btn-soft-primary auth-submit" type="submit">登录</button>
+    </form>
+
+    <form id="register-form" class="auth-form" novalidate hidden>
+      <label class="field">
+        <span class="field-label">用户名</span>
+        <input id="reg-username" class="form-control soft-input" type="text" name="username" autocomplete="username" placeholder="3-32 位中英文、数字或 _ . -" required>
+      </label>
+      <label class="field">
+        <span class="field-label">显示名称（选填）</span>
+        <input id="reg-display" class="form-control soft-input" type="text" name="display_name" maxlength="32" placeholder="默认与用户名相同">
+      </label>
+      <label class="field">
+        <span class="field-label">密码</span>
+        <input id="reg-password" class="form-control soft-input" type="password" name="password" autocomplete="new-password" placeholder="至少 8 位" required>
+      </label>
+      <label class="field">
+        <span class="field-label">确认密码</span>
+        <input id="reg-confirm" class="form-control soft-input" type="password" name="confirm" autocomplete="new-password" placeholder="再输入一次" required>
+      </label>
+      <p id="register-error" class="form-error" role="alert" hidden></p>
+      <button id="register-submit" class="btn btn-soft-primary auth-submit" type="submit">注册并登录</button>
+    </form>
+
+    <p class="auth-note">登录状态保存在 HttpOnly Cookie 中，有效期 7 天；请使用 HTTPS 部署。</p>
+  </section>
+</main>
+
+<script src="/static/login.js"></script>
+</body>
+</html>

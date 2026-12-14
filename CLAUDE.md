@@ -29,6 +29,7 @@
 | `docs/permanent/IMPLEMENTATION.md` | 永久 | 实现计划 | 设计决策时 |
 | `docs/permanent/INSPIRATION.md` | 永久 | 23 条灵感、优先级投票 | 设计决策时 |
 | `docs/permanent/CHANGELOG.md` | 永久 | 工作日志，持续追加 | 了解历史决策时 |
+| `docs/permanent/UI_SPEC.md` | 永久 | 前端界面清单、结构关系、交互逻辑、数据传递 | 修改前端/交互时 |
 | `docs/temporary/` | 临时 | 当前活跃的实验路线/诊断 | 按需读取 |
 
 **规则**：新增临时文档 → 索引加一行。临时文档过期 → 删除文件 + 从索引移除。
@@ -48,7 +49,8 @@ D:/red star project/
 │   │   ├── ARCHITECTURE.md   # 系统架构设计文档（权威参考）
 │   │   ├── IMPLEMENTATION.md # 实现计划
 │   │   ├── INSPIRATION.md    # 23 条灵感、优先级投票
-│   │   └── CHANGELOG.md      # 工作日志，持续追加
+│   │   ├── CHANGELOG.md      # 工作日志，持续追加
+│   │   └── UI_SPEC.md        # 前端界面清单 / 关系 / 交互逻辑（当前页面唯一权威口径）
 │   └── temporary/            # 实验路线/诊断，过期后删除
 │       └── 实验方案.md       # 三阶段路线（孤立词预训练 → 数据扩展 → 视觉评估）
 ├── src/                      # 项目源代码
@@ -94,9 +96,30 @@ D:/red star project/
 │   ├── last.pt               # 最近 epoch 权重
 │   ├── csldaily_iso/         # 孤立词混合训练（best 64.24%，2026-08-02）
 │   └── exp_*/                # 各实验独立 checkpoint（kp_only/exp1_bs4/exp2_augment/exp3_beam 等）
-├── backend/                  # Web 后端（FastAPI + WS，S1 起）
-├── inference/                # 推理封装（static_yolo.py 等，S1 起）
-├── frontend/                 # Web 前端（index.html + app.js，S1 起）
+├── backend/                  # Web 后端（FastAPI + WS，整句主路 + 静态词双模式）
+│   ├── main.py               # 页面路由守卫 + 账号/历史 API + WS 鉴权/单会话保护 + 推理线程
+│   ├── storage.py            # SQLite 存储（users/sessions/history；PBKDF2 密码；会话 token 哈希）
+│   └── __init__.py
+├── inference/                # 推理封装与流式链路
+│   ├── realtime_pipeline.py  # 整句主路入口（VAD 切句 → TFNet → 可选 LLM 修正）
+│   ├── sentence_recognizer.py # SentenceVAD（手部位移切句）+ 流式 SentenceRecognizer
+│   ├── tfnet_recognizer.py   # TFNet 官方权重（838MB）段级封装 + CTC 贪心解码
+│   ├── segmenter.py          # 像素差静默分段（早期方案，已被 SentenceVAD 取代）
+│   ├── text_refine.py        # DeepSeek 词序列→通顺中文（v1 之外的可选增强）
+│   ├── static_yolo.py        # L1290 静态手势旁路（35 类 + 连续帧防抖）
+│   ├── runtime_config.py     # config.yaml 加载 + 项目根推导
+│   └── validate_*.py         # 离线验证（streaming=像素差分段 / sentence=VAD 整句 WER）
+├── frontend/                 # Web 前端：产品名「无声之眼」，原生 JS 无构建；柔和界面风（light）
+│   ├── index.html / app.js   # 工作台（需登录）：摄像头/识别/LLM/结果/状态；WS + 历史写入
+│   ├── login.html / login.js # 登录/注册页（公开）
+│   ├── history.html / history.js # 识别历史页（需登录）：查看/删除单条/清空全部
+│   ├── settings.html / settings.js # 设置页（需登录）：显示名称/修改密码
+│   ├── shell.js              # 公共顶栏：/api/auth/me 用户名 + 退出登录 + 401 跳登录
+│   ├── app.css               # 柔和界面风 token 与全部页面组件样式（Tabler 仅提供基础 reset/表单）
+│   └── vendor/               # Tabler v1.5.1 本地 vendor（MIT，含 LICENSE.tabler.txt）
+├── config.yaml               # 运行期配置（权重路径、VAD/防抖、feed_stride、refine、storage.db_path/session_days）
+├── data/                     # 本地 SQLite（data/app.db，账号/会话/历史，含密码摘要；gitignore 不入库）
+├── start_server.py           # 一键启动（自签证书 + HTTPS），在仓库根目录
 ├── reference/                # 代码参考项目（只读，不修改）
 │   ├── wenet-main/           # 流式 ASR 生产框架
 │   ├── espnet-master/        # 流式 ASR 研究框架
@@ -105,18 +128,25 @@ D:/red star project/
 │   ├── slt_how2sign_wicv2023-wicv23/  # How2Sign 翻译基线
 │   └── k2-master/            # FSA/FST 语音识别框架
 └── arguement/                # 相关论文（PDF + txt）
+
+## 概念片创作工具链（_anim_skills/，2026-08-03 起）
+
+- `_anim_skills/open-animate/` — Remotion 代码化动画套件（oanim），成片工作目录 `examples/redstar/`（含 SilentEye 组成 + 配乐/胶颗离线生成脚本）
+- `_anim_skills/ai-video-agent/` — 对话式分镜草稿工具（需 MySQL + AI 网关 key，未配置，暂不用）
+- `_anim_skills/emilkowalski-skills/` — 动效审美打磨标准（只读参考，不产出视频）
 ```
 
 ## 技术栈与环境
 
 | 项 | 版本 | 状态 |
 |----|------|------|
-| Python | — | ✓ |
-| PyTorch | 2.7.1+cu128 | ✓ GPU 可用 |
-| MediaPipe | 0.10.35 (tasks API) | ✓ `HandLandmarker`，模型文件 `models/hand_landmarker.task` |
+| Python | 3.10.20（**conda env `yolov8`**） | ✓ 见下方 Landmine：`python`/`py` 都不是本项目环境 |
+| PyTorch | 2.7.1+cu128 | ✓ GPU 可用（RTX 5060 Laptop） |
+| MediaPipe | 0.10.35 (tasks API) | ✓ `HandLandmarker`，模型文件 `models/hand_landmarker.task`。**IMAGE 模式实测 92ms/帧（真实视频帧 @640×480）/ 75ms @256×256；无人手的空帧只需 ~33ms**（有无手决定是否跑完整 landmark 模型）。这是整句模式的性能瓶颈 |
 | OpenCV | 5.0.0 | ✓ |
-| ctc_decoders | master (C++) | ✓ 含贪心/beam + KenLM scorer |
+| ctc_decoders | master (C++) | ✓ 含贪心/beam + KenLM scorer（未编译未使用） |
 | ultralytics | 8.4.105 | ✓ YOLO 训练/推理 |
+| FastAPI / uvicorn / websockets | 0.141.1 / 0.52.1 / 16.1.1 | ✓ Web 后端（WS 实时推帧） |
 
 ## 材料清单
 
@@ -182,7 +212,7 @@ CE-CSL 视频 → MediaPipe Hands 逐帧提取关键点 → .npy (每视频一�
 | pyproject.toml（替换 requirements.txt） | 现在 | **待处理** |
 | README.md（从 CLAUDE.md 精简"怎么跑"） | Phase 4 完成后 | **已完成** (2026-07-28) |
 | 测试（预处理格式/模型 shape/CTC 解码） | 对应模块写完 | 待处理 |
-| config.yaml（全局配置，替代路径硬编码） | 模块文件到 3+ 时 | 待处理 |
+| config.yaml（全局配置，替代路径硬编码） | 模块文件到 3+ 时 | **已完成** (2026-09-17，覆盖推理侧；训练侧仍用 CLI 参数) |
 | CI（GitHub Actions 自动测试） | 准备发布/交接时 | 待处理 |
 | Docker（环境打包） | 准备发布/交接时 | 待处理 |
 | ruff/black + pre-commit hook | 准备发布/交接时 | 待处理 |
@@ -234,8 +264,8 @@ CE-CSL 视频 → MediaPipe Hands 逐帧提取关键点 → .npy (每视频一�
 | 1 | 关键点预处理 | **已完成** (2026-07-28，5987 .npy，含归一化) |
 | 2 | 模型训练 | **实验全部完成** (2026-08-01)，WER=66.58%，~5K 数据是唯一瓶颈 |
 | 3 | CTC 解码 | 已完成（src/decode.py，贪心解码 + blank penalty + 熵正则；beam search 验证与贪心等价） |
-| 4 | 实时推理管线 | 待开始 |
-| 5 | 旁路 YOLO | **分类模型已训好**（L1290 mAP50=0.985），集成到推理管线待做 |
+| 4 | 实时推理管线 | **Web 版已完成** (2026-09-17)：整句（VAD+TFNet+可选 LLM）+ 静态词双模式，离线 WER 52.99%、WS 端到端验证通过、浏览器实测待用户做。**原计划的关键点主路（MediaPipe→84d→滑动窗口→BiLSTM+CTC）仍未接入 Web**——整句走 RGB+TFNet，与 `ARCHITECTURE.md` v1 的 6 模块管线不是同一条路 |
+| 5 | 旁路 YOLO | **分类模型已训好**（L1290 mAP50=0.985）**且已集成**（`inference/static_yolo.py` + 前端静态词模式，2026-08-02 S1） |
 | 6 | 联调测试 | 待开始 |
 
 **Phase 2 实验结论（2026-07-28 → 2026-08-01）**：
@@ -251,7 +281,14 @@ CE-CSL 视频 → MediaPipe Hands 逐帧提取关键点 → .npy (每视频一�
 - **孤立词索引已修复**（index.json 87→254 token / 271 样本）+ train.py 加 `--isolated-index` 参数
 - **新训（isolated 混合）跌破 baseline**：`checkpoints/csldaily_iso/`，best WER **64.24%**（Epoch 77/81，S=20.1% D=42.4% I=1.7%）。验证"词汇覆盖是瓶颈"（孤立词补 S 分类能力，D 回 baseline 持平）。**注意口径**：64.24% 是完整 3515 词表（dev 2455 token），66.58% baseline 是 top-478 子词表（dev 1954 token，丢 20.4% OOV token）——两者**不可直接相减**，真实改善下界 ≥9.16pp（可比的正确 baseline 是 66.76% csldaily_vae → 差 2.52pp）。详见 2026-08-02 代码审查结论
 
-**Web 化前后端识别系统（2026-08-02 启动）**：架构详见 `ARCHITECTURE.md` v2 章节。S1 先接旁路 YOLO（`l1290 best.pt`，35 类）验证训练成果 → S2 接主路 BiLSTM+CTC（顺带完成 Phase 4）→ S3 仲裁融合 + config.yaml。技术栈：FastAPI + WebSocket + 浏览器 getUserMedia。文件：`backend/` `inference/` `frontend/`。新增依赖 fastapi/uvicorn/websockets。**注意**：YOLO 权重实际在 worktree `.../exp+zero-cost-optimization/YOLOv8/runs/l1290/weights/best.pt`（主仓库无此路径）
+**Web 化前后端识别系统（2026-08-02 启动，2026-09-17 接入整句主路）**：架构详见 `ARCHITECTURE.md` v2 章节。
+- **S1（已完成）**：FastAPI + WebSocket + 浏览器 getUserMedia；静态词旁路（L1290 35 类 + 15 帧防抖）
+- **整句主路（2026-09-17 完成，现为默认模式）**：VAD 切句 → TFNet 官方权重整句识别 → 可选 LLM 通顺化。链路来自 2026-08-22 的「取巧实时化」研究（`RESEARCH_REPORT.md`），本轮接进前后端。离线 WER 52.99%（20 条 dev），VAD 平均切句 2.0
+- **接口**：上行 `{type:frame|mode|config}`，下行 `{type:sentence|static_word|error}`（契约见 ARCHITECTURE.md v2）
+- **S3 未做**：仲裁层双路融合（当前双模式是前端切换，非并行融合）
+- 技术栈：FastAPI + WebSocket + 原生 JS（无构建工具）。依赖 fastapi/uvicorn/websockets + pyyaml/cryptography
+- **两条路互相独立**：整句走 RGB+TFNet，静态词走 YOLO 旁路；关键点主路（BiLSTM+CTC）仍未被 Web 端使用
+- **2026-12-14 产品化更新**：产品名「无声之眼」；前端按「柔和界面风」（light）重做；新增 4 个页面（`/login`、`/`、`/history`、`/settings`）与账号体系（注册/登录/退出/显示名/改密 + PBKDF2 + HttpOnly Cookie + 开放注册）、每用户识别历史（SQLite `data/app.db`）；页面路由/API/WS 均加登录保护；**WS 识别仍为进程级单会话**（第二会话 4409，避免帧串号）。界面清单/流程/上线边界见 `docs/permanent/UI_SPEC.md` 第 7 节（未做：邮箱验证、找回密码、管理后台、多用户并发识别等）
 
 ## 工作流治理（防幻觉与决策一致性）
 
@@ -319,6 +356,15 @@ CE-CSL 视频 → MediaPipe Hands 逐帧提取关键点 → .npy (每视频一�
 | 长度对齐 `L//4` | "`input_lengths=(L//4)` 与 conv 实际输出一致" | conv 输出是 `ceil(L/4)`，`//4` 在 L%4≠0（dev 72.8% 样本）时丢 1 帧尾帧。WER 影响 ~0.2pp 且实测 ceil 反而略差，train/eval 一致使用故非 train/infer 错位。属低收益清理项，可留文档备注 |
 | normalize_hand scale 兜底 | "scale<1e-6 才兜底 0.1 够稳" | 1e-6~0.08 的小手尺度会放大坐标 12~650 倍（实测 train-00898 coord_max=651.66）。但尖峰帧仅 0.33% 有效手帧且 dev/test 对称，LayerNorm+LSTM 已吸收，WER 影响低-中。**已修复**：三个文件（`preprocess_keypoints.py` / `extract_isolated_words.py` / `normalize_existing.py`）统一改为 `scale < 0.02 → 用 0.1 兜底`。新提取/重归一化才生效，现有 1,247,783 帧数据未重跑（重跑会使 best.pt 失效，尖峰仅 0.33% 不值得） |
 | 数据量 4.7x | "CSL-Daily 18,400 文件 = 4.7 倍数据" | 18,400 文件实为 **6,598 distinct 句子**（平均 2.8 段/句，P 是 signer ID 非重复镜头），真实 distinct 内容 ~2.4x。引用数据量时须注明 distinct 句数 |
+| 本项目的 Python 环境 | "`python` / `py` 就是跑项目的解释器" | **都不是**。依赖只在 conda env `C:\Users\lenovo\anaconda3\envs\yolov8\python.exe`（3.10.20 / torch 2.7.1+cu128 / fastapi 0.141.1 / mediapipe 0.10.35 / CUDA 可用）。裸 `python` 是 Python310（无 torch/mediapipe/fastapi），`py -0p` 指向的 `D:\python.exe` 已不存在（stale 注册项）。跑任何本项目脚本都要显式用 env 的全路径 |
+| YOLO 权重在 worktree | "`YOLOv8/runs/l1290/weights/best.pt` 主仓库没有，得去 worktree 找" | 2026-09-17 已复制回主仓库（21.49MB，`YOLOv8/runs/` 被 gitignore 是正常的）。**别再依赖 `.claude/worktrees/exp+zero-cost-optimization/`**——worktree 可被清理。同一天还发现裸 `python` 无依赖，属于同一类问题（环境/权重只在某个隐式位置） |
+| 整句模式一帧跑两次 MediaPipe | "VAD 要手部位移、模型要 RGB 帧，所以每帧检测两次" | 不需要。`_hand_motion_and_frame()` 一次检测同时产出运动信号 + resize 后的 RGB 帧。但注意：**即便只跑一次，MediaPipe 仍是 92ms/帧**（640×480）→ 处理上限 ~11fps ≈ 前端 10fps，余量几乎为零，故 `config.yaml` 用 `feed_stride: 2` 降载。改这个值前先看 `[perf]` 日志的队列深度 |
+| "页面能打开"不等于前端能用 | "`GET /` 返回 200 就说明前端没问题" | 2026-09-17 实测：后端**只注册了 `GET /`**，`/app.js` `/app.css` `/vendor/*` 全部 404 → 浏览器拿到的是**无样式且不连 WS 的空壳**，而 `GET /` 一直是 200。已修（`app.mount("/static", StaticFiles(FRONTEND_DIR))`）。**验证前端必须验子资源，只测根路径会漏掉整个前端失效** |
+| Tabler 从仓库拿不到编译好的 CSS | "clone tabler/tabler 就有 tabler.css 可用" | 仓库是 monorepo（Turborepo + pnpm workspace），`core/dist` 不存在、`core/.build` 为空，**只有 scss 源码**。编译产物在 **npm 包**里：`@tabler/core@1.5.1` tarball 的 `dist/css/tabler.min.css`。深色主题用 `data-bs-theme="dark"` 启用，无需单独 dark 构建；`vendor/` 内是本地文件，不走 CDN（局域网离线可用） |
+| Tabler `.ratio` 工具类撑高视频框 | "`ratio ratio-4x3` 就能得到 4:3 画面" | 它是 **flex 容器**，4:3 框会被卡片高度撑开（1440×900 实测把识别结果整块挤出首屏）。比例要定在 `#video` 自身：`aspect-ratio: 4/3` + `max-height: 52vh`。另：栅格列里的卡不是同层 flex 子项，给它们写 `order` 无效（需改栅格列顺序或调 DOM 顺序） |
+| 前端改样式要不要动 app.js | "换 UI 框架就得改写前端逻辑" | 不需要。app.js 依赖的是 **25 个 id + 两个 `<ul>` 容器 + 21 个动态 class**；只改 HTML 结构与 CSS、保留这些契约点即可，本轮 `app.js` 一行未动。改完必须校验：id 无缺失/无重复、动态 class 在 `app.css` 或 Tabler 里有定义、`#sentence-list`/`#word-list` 仍是 `<ul>` |
+| 视频末尾没有静默 → 结果永不出现 | "VAD 自己会在句末切句，等着就行" | VAD 靠"动→静 20 帧"切句，说完就停/视频末尾没有这段静默时本句会永远攒在识别器里（实测 dev-00001 全程无输出）。`validate_*.py` 是循环末尾显式调 `flush()` 兜尾句才拿到结果的。WS worker 必须自己实现空闲兜底（`sentence.idle_flush_s`，现已实现） |
+| 平板 HTTPS"已支持" | "`start_server.py` 一键生成证书 + HTTPS，S1 就绪了" | **2026-09-17 前它根本跑不起来**：`x509.datetime_now()` 在 `cryptography` 里不存在 → 抛 AttributeError → certs 一直空 → 服务静默降级成明文 HTTP → 平板局域网访问被浏览器拦摄像头。已修（`datetime.datetime.now(datetime.timezone.utc)`），且 `.replace(year=now.year+DAYS)` 是"加 365 年"也一并改成 `timedelta(days=DAYS)`。**教训：只测 `GET /` 和 WS 不能证明启动脚本可用，必须真跑一次 `start_server.py`** |
 
 ### 4. 编辑约束
 
