@@ -2,7 +2,8 @@
 
 对摄像头/视频逐帧：VAD 切句 → TFNet 整句识别词 → (可选) DeepSeek 改写成通顺中文。
 `feed(frame)` 在一句说完时返回 {"words": [...], "refined": "..."}，否则 None。
-refined 依赖 DeepSeek API；若未配置 key 或网络失败则 refined 为空串（降级为纯词序列）。
+refined 依赖 DeepSeek API；未开启/未配置 key/单词句时 refined 为空串。
+网络失败由 refine_text 降级返回原词序列。
 
 用法：
     pipe = RealtimePipeline(api_key="sk-...")   # 或 DSH_DS_KEY 环境变量
@@ -57,30 +58,42 @@ class RealtimePipeline:
         if self._rec is not None:
             self._rec.reset()
 
-    def feed(self, frame_bgr, refine: bool | None = None) -> dict | None:
+    def feed(
+        self,
+        frame_bgr,
+        refine: bool | None = None,
+        api_key: str | None = None,
+    ) -> dict | None:
         """喂入一帧。一句话说完返回 {words, refined}；否则 None。
 
         refine 显式给定时按它决定是否调 LLM（Web 层由前端开关控制）；
         不给则用构造时的 use_refine（CLI 直跑行为不变）。
+        api_key 显式给定时覆盖构造时/环境变量的 key（Web 层 key 按会话下发）。
         """
         words = self._recognizer.feed(frame_bgr)
         if words is None:
             return None
-        return {"words": words, "refined": self._maybe_refine(words, refine)}
+        return {"words": words, "refined": self._maybe_refine(words, refine, api_key)}
 
-    def flush(self, refine: bool | None = None) -> dict | None:
+    def flush(self, refine: bool | None = None, api_key: str | None = None) -> dict | None:
         words = self._recognizer.flush()
         if words is None:
             return None
-        return {"words": words, "refined": self._maybe_refine(words, refine)}
+        return {"words": words, "refined": self._maybe_refine(words, refine, api_key)}
 
-    def _maybe_refine(self, words: list[str], refine: bool | None) -> str:
+    def _maybe_refine(
+        self,
+        words: list[str],
+        refine: bool | None,
+        api_key: str | None = None,
+    ) -> str:
         if refine is None:
             refine = self._use_refine
+        key = self._api_key if api_key is None else api_key
         # 单词句改写没有意义（LLM 容易凭空补内容），保持原样
-        if not refine or len(words) < 2:
+        if not refine or not key or len(words) < 2:
             return ""
-        return refine_text(" ".join(words), api_key=self._api_key)
+        return refine_text(" ".join(words), api_key=key)
 
 
 if __name__ == "__main__":

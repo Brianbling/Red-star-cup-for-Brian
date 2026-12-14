@@ -93,7 +93,10 @@ def _infer_loop() -> None:
             pipe = _pipeline()
             if pending > 0 and now - last_frame_ts >= IDLE_FLUSH_S:
                 try:
-                    res = pipe.flush(refine=_refine["on"] and bool(_refine["key"]))
+                    res = pipe.flush(
+                        refine=_refine["on"] and bool(_refine["key"]),
+                        api_key=_refine["key"],
+                    )
                     if res is not None:
                         _emit(_sentence_msg(res))
                 except Exception as exc:
@@ -118,7 +121,11 @@ def _infer_loop() -> None:
             if _mode == "sentence":
                 pipe = _pipeline()
                 t0 = time.perf_counter()
-                res = pipe.feed(frame_bgr, refine=_refine["on"] and bool(_refine["key"]))
+                res = pipe.feed(
+                    frame_bgr,
+                    refine=_refine["on"] and bool(_refine["key"]),
+                    api_key=_refine["key"],
+                )
                 feed_ms.append((time.perf_counter() - t0) * 1000)
                 if res is not None:
                     pending = 0

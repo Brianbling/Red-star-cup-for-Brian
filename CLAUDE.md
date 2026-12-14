@@ -120,6 +120,8 @@ D:/red star project/
 ├── config.yaml               # 运行期配置（权重路径、VAD/防抖、feed_stride、refine、storage.db_path/session_days）
 ├── data/                     # 本地 SQLite（data/app.db，账号/会话/历史，含密码摘要；gitignore 不入库）
 ├── start_server.py           # 一键启动（自签证书 + HTTPS），在仓库根目录
+├── tests/                    # 回归测试（标准库 unittest，无新增依赖）
+│   └── test_refine_pipeline.py # LLM 修正 API Key 传递与降级行为
 ├── reference/                # 代码参考项目（只读，不修改）
 │   ├── wenet-main/           # 流式 ASR 生产框架
 │   ├── espnet-master/        # 流式 ASR 研究框架

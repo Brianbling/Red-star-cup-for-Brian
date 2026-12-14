@@ -715,3 +715,19 @@ Workflow（w7p1lwu5x，3 agent 分工）：
 - 浏览器（Edge CDP 实际交互）：登录页渲染与 Tab；在 DOM 中填表单提交登录 → 跳 `/`、顶栏显示「演示用户」/WS「已连接」/导航三项；`/history` 显示 4 条种子记录（计数「共 4 条」）；`/settings` 表单回填 `demo_*`/「演示用户」，DOM 提交改为「演示用户二号」后显示「已保存」且顶栏同步；390×844 移动端登录→主页正常且 `scrollWidth=390` 无横向溢出。截图存 `%TEMP%/auth_shots/`（临时，不入库）。
 - 正式服务已重启（`start_server.py`，HTTPS，端口 8000）：`/health` OK，未登录 `GET /` → 303 `/login`，`GET /login` → 200（标题「登录 · 无声之眼」）。
 - **未验证**：真实摄像头画面/实际手语识别（无摄像头权限）；公网域名 + 真实 CA 证书 + 反向代理场景；高并发/长期运行下的 SQLite 锁竞争；`RS_COOKIE_SECURE=1` 在 TLS 终止反代下的实测。
+
+## 2026-12-14（续）— 修复 LLM 文本修正的 API Key 未生效【完成】
+
+**发现的问题**：前端工作台开启「LLM 文本修正」并输入 DeepSeek API Key 后，后端虽然把 key 存进 `_refine["key"]`，但推理线程只把开关布尔值传给 `RealtimePipeline.feed/flush`，真正调用 `refine_text()` 时用的是 `self._api_key`——它在 `RealtimePipeline` 启动时从环境变量 `DSH_DS_KEY` 读取，没有传入前端 key。结果是：未设置服务端环境变量时，前端填写的 key 完全被忽略，`refine_text` 收到空 key 后直接返回原词序列，界面仍把这段未修正的原文当作 `refined` 展示（不是「未修正」），功能名义存在但实际不生效。
+
+**修改**：
+- `inference/realtime_pipeline.py`：`feed()` / `flush()` 新增可选参数 `api_key`，`_maybe_refine()` 使用本次调用传入的 key（未传时回落到构造时/环境变量 key）；无开关、无 key 或单词句直接返回空串 `""`，不再调用 `refine_text`。
+- `backend/main.py`：推理线程的 `pipe.feed(...)` 与空闲兜底 `pipe.flush(...)` 都传入 `api_key=_refine["key"]`，使前端 WS `config` 下发的 key 真正进入 DeepSeek 请求。
+- 为什么按调用传 key 而不是构造时传：Web 端 key 属于 WS 会话配置，用户可随时改/清空，构造时固定会再次漂移；调用级参数同时保留 CLI 构造时传 key 的旧用法。
+- 新增 `tests/test_refine_pipeline.py`（标准库 `unittest`，stub 掉 numpy/cv2/mediapipe 依赖，不联网）：覆盖前端 key 透传到 `refine_text`（feed 与 flush）、无 key/关开关/单词句不调用、构造时 key 回落、以及 `refine_text` 的 Authorization 头与降级行为。
+
+**验证**：
+- `python3 -m unittest discover -s tests -v`：9 项全部通过（修复前 5 项因 `api_key` 参数缺失报错）。
+- `python3 -m py_compile backend/main.py backend/storage.py inference/*.py src/*.py start_server.py tests/*.py`：通过。
+- `node --check frontend/*.js`：6 个 JS 文件全部通过。
+- 本机最小环境无 fastapi/torch/mediapipe/numpy，未做真实 DeepSeek 联网调用与真实 WS 端到端；已用 stub 单测锁定不联网分支。
