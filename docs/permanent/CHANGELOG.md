@@ -760,4 +760,5 @@ Workflow（w7p1lwu5x，3 agent 分工）：
 - 安全组放行当前出口 IP 后，SSH 恢复；已备份原文件到 `/opt/backups/silenteye-media-20261215.tar.gz`，上传功能代码、安装 `python-multipart` 0.0.32、将生产 nginx `client_max_body_size` 从 16m 调到 128m 并 reload，重启 `silenteye`。
 - 线上健康检查正常，`/image`、`/video` 页面和 `/static/image.js`、`/static/video.js`、`/static/app.css` 均可经 HTTPS 访问；未登录访问仍 303 `/login`。
 - 线上上传验证时检测到浏览器里已打开的 `/` 识别页持有 WebSocket 单会话，图片/视频接口按设计返回 409「摄像头识别会话正在进行」；测试账号已清理。关闭该识别页标签即可使用媒体识别。
+- 演示样本验证（2026-12-15）：`CSL_basic_dataset/朋友.mp4`（3.08 秒真人手语，标签「朋友」）在生产服以「整句识别」模式实测 `done`，结果 `words: ["朋友", "。"]`、`saved: true`，与标签一致；CSL basic 词视频在静态词模式下未检出（模型领域不同），演示请用整句模式。
 - 视频任务每次新建模型实例，连续上传视频会重复加载 TFNet（约 10 秒）；任务结果仅内存，重启丢失；真实连续手语视频的识别质量未重新评测（本次只验证媒体链路）。
