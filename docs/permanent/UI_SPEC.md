@@ -531,7 +531,7 @@ flowchart TD
 - `static` 结果：`{kind:"static", ts:<毫秒>, word:"...", conf:0.93}`
 - 上传限制：图片 ≤10MB；视频 ≤100MB、≤30 秒；`mode` 只允许 `sentence/static`；`refine` 接受 `1/true/yes/on`。
 - 并发：媒体槽位同一时刻只允许一个媒体任务/图片推理；存在摄像头 WS 时媒体接口返回 409；媒体任务进行中 WS 返回 4409。视频任务里 `api_key` 只进本次推理，不落库、不日志、不写历史。
-- 部署注意：生产 nginx 需要将 `client_max_body_size` 调到 ≥100m（本机测试直连 uvicorn 不受影响；ECS 当前配置待下次 SSH 可用时同步）。
+- 部署状态（2026-12-15 16:52）：ECS `/opt/silenteye` 已同步本功能代码，`python-multipart` 0.0.32 已安装，生产 nginx `client_max_body_size` 已从 16m 调到 **128m**，`silenteye` 已重启，健康检查正常，`/image`、`/video` 页面与静态资源均可用。
 
 ### 9.5 验证记录（2026-12-15）
 
@@ -540,3 +540,4 @@ flowchart TD
 - 本地临时端口 8011 真实 HTTP：注册/登录 → 图片上传（L1290 真图）返回 `word`/`conf`/`saved` → 4 秒 WebM 视频静态/整句任务均 `done` 并写历史。
 - Edge CDP 真实浏览器：图片页选图 → 预览 → 识别结果（「时间/时候」+ 92% + 已保存）；视频页选 WebM → 静态词结果 1 条（修正重复输出的去重）→ 进度条可见；整句模式渲染 `.sentence-card`；移动端 390px 两页均 `scrollWidth=390`、无横向溢出。
 - 截图存 `%TEMP%/media_test/shots/`（临时，不入库）。
+- 线上（2026-12-15 16:52）：页面和静态资源 HTTPS 可访问；线上图片/视频上传当时被已打开的 `/` 页面 WS 单会话占用而返回 409（符合设计，需关闭该识别页标签释放）；本地完整链路验证记录见上。

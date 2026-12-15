@@ -756,6 +756,8 @@ Workflow（w7p1lwu5x，3 agent 分工）：
 - Edge CDP 真机交互：图片页选图→预览→识别→结果（含「已保存到历史」）；视频页选 WebM→静态词结果 1 条→进度条可见→整句模式渲染 `.sentence-card`；图片/视频页 1440×1000 桌面与 390×844 移动截图检查通过，`scrollWidth=innerWidth=390`。
 - 截图存 `%TEMP%/media_test/shots/`（临时，不入库）。
 
-**未完成/部署注意**：
-- 本次只改本地工作区并验证，服务端尚未同步（SSH 22 当前从执行机枪出口不可达；ECS 仍为旧版页面）。上线时需上传/部署新文件、安装 `python-multipart`、重启 `silenteye`，并把 nginx `client_max_body_size` 调到 ≥100m（原为 16m，会拦住较大视频）。
+**部署记录（2026-12-15 16:52 已完成）**：
+- 安全组放行当前出口 IP 后，SSH 恢复；已备份原文件到 `/opt/backups/silenteye-media-20261215.tar.gz`，上传功能代码、安装 `python-multipart` 0.0.32、将生产 nginx `client_max_body_size` 从 16m 调到 128m 并 reload，重启 `silenteye`。
+- 线上健康检查正常，`/image`、`/video` 页面和 `/static/image.js`、`/static/video.js`、`/static/app.css` 均可经 HTTPS 访问；未登录访问仍 303 `/login`。
+- 线上上传验证时检测到浏览器里已打开的 `/` 识别页持有 WebSocket 单会话，图片/视频接口按设计返回 409「摄像头识别会话正在进行」；测试账号已清理。关闭该识别页标签即可使用媒体识别。
 - 视频任务每次新建模型实例，连续上传视频会重复加载 TFNet（约 10 秒）；任务结果仅内存，重启丢失；真实连续手语视频的识别质量未重新评测（本次只验证媒体链路）。

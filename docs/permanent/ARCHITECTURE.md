@@ -329,7 +329,7 @@ start_server.py                   # 一键启动（自签证书 + HTTPS），在
 - **并发**：媒体任务共享一个进程级槽位，同一时刻只运行一个；WS 活跃时媒体接口 409，媒体槽位占用时 WS 返回 `close(4409)`。图片复用主 YOLO 的 `predict_once()`；视频整句/静态词分别建独立 `RealtimePipeline` / `StaticYOLO` 实例，避免与摄像头串状态。
 - **结果与历史**：整句结果 `kind="sentence"`（`ts` 为相对视频开头的毫秒数），静态结果 `kind="static"`；任务结束后把识别结果自动写入当前用户 `history`；临时视频文件处理后删除；任务状态仅内存（约 1 小时/200 条，重启丢失）。
 - **静态去重**：同一词连续输出只保留一次；连续约 2 个采样帧（0.2s）没有确认词后再次出现同词才作为新手势输出。
-- **部署依赖**：`requirements.txt` 增加 `python-multipart>=0.0.20`；生产 nginx 必须把 `client_max_body_size` 调到 ≥100m（原 16m），否则较大视频会在反代层被拒。
+- **部署依赖**：`requirements.txt` 增加 `python-multipart>=0.0.20`；生产 nginx `client_max_body_size` 已从 16m 调到 128m（2026-12-15 已随功能部署同步）。
 - **验证**：新增 `tests/test_media.py` 27 项；与 LLM key 测试合计 36 项全部通过；本地 8011 真实 HTTP 与 Edge CDP 上传图片/视频（桌面/390px 移动）验证通过，详见 `UI_SPEC.md` 第 9 节与 `CHANGELOG.md`。
 
 ## 性能约束与实测（2026-09-17）

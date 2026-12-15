@@ -295,7 +295,7 @@ CE-CSL 视频 → MediaPipe Hands 逐帧提取关键点 → .npy (每视频一�
 - 技术栈：FastAPI + WebSocket + 原生 JS（无构建工具）。依赖 fastapi/uvicorn/websockets + pyyaml/cryptography
 - **两条路互相独立**：整句走 RGB+TFNet，静态词走 YOLO 旁路；关键点主路（BiLSTM+CTC）仍未被 Web 端使用
 - **2026-12-14 产品化更新**：产品名「无声之眼」；前端按「柔和界面风」（light）重做；新增 4 个页面（`/login`、`/`、`/history`、`/settings`）与账号体系（注册/登录/退出/显示名/改密 + PBKDF2 + HttpOnly Cookie + 开放注册）、每用户识别历史（SQLite `data/app.db`）；页面路由/API/WS 均加登录保护；**WS 识别仍为进程级单会话**（第二会话 4409，避免帧串号）。界面清单/流程/上线边界见 `docs/permanent/UI_SPEC.md` 第 7 节（未做：邮箱验证、找回密码、管理后台、多用户并发识别等）
-- **2026-12-15 媒体识别**：新增 `/video`、`/image` 页面与导航（识别 / 视频 / 图片 / 历史 / 设置）；新增 `backend/media.py`，图片 `POST /api/media/image`（一次性静态词识别）、视频 `POST /api/media/video` + 任务轮询（验证 30s/100MB、整句/静态词、LLM 可选）；媒体任务与摄像头 WS 互斥；`tests/test_media.py` 27 项 + 原 9 项共 36 项通过；页面保持柔和界面风（桌面/390px 已截图验证）。详见 `UI_SPEC.md` 第 9 节。**部署待同步**：ECS 尚为旧版，需 SSH 可达后上传代码、安装 `python-multipart`、重启服务并把 nginx `client_max_body_size` 调到 ≥100m
+- **2026-12-15 媒体识别**：新增 `/video`、`/image` 页面与导航（识别 / 视频 / 图片 / 历史 / 设置）；新增 `backend/media.py`，图片 `POST /api/media/image`（一次性静态词识别）、视频 `POST /api/media/video` + 任务轮询（验证 30s/100MB、整句/静态词、LLM 可选）；媒体任务与摄像头 WS 互斥；`tests/test_media.py` 27 项 + 原 9 项共 36 项通过；页面保持柔和界面风（桌面/390px 已截图验证）。详见 `UI_SPEC.md` 第 9 节。**已部署**（2026-12-15 16:52）：ECS `/opt/silenteye` 已同步代码、安装 `python-multipart`、nginx 上传上限调到 128m、重启服务并健康检查通过；线上媒体上传需关闭已打开的 `/` 识别页标签（其 WS 占用单会话）
 
 ## 工作流治理（防幻觉与决策一致性）
 
