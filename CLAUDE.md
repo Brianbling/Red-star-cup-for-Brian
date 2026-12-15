@@ -97,7 +97,8 @@ D:/red star project/
 │   ├── csldaily_iso/         # 孤立词混合训练（best 64.24%，2026-08-02）
 │   └── exp_*/                # 各实验独立 checkpoint（kp_only/exp1_bs4/exp2_augment/exp3_beam 等）
 ├── backend/                  # Web 后端（FastAPI + WS，整句主路 + 静态词双模式）
-│   ├── main.py               # 页面路由守卫 + 账号/历史 API + WS 鉴权/单会话保护 + 推理线程
+│   ├── main.py               # 页面路由守卫 + 账号/历史/媒体 API + WS 鉴权/单会话保护 + 推理线程
+│   ├── media.py              # 图片一次性识别 + 视频异步任务/进度/槽位互斥（媒体识别）
 │   ├── storage.py            # SQLite 存储（users/sessions/history；PBKDF2 密码；会话 token 哈希）
 │   └── __init__.py
 ├── inference/                # 推理封装与流式链路
@@ -111,17 +112,20 @@ D:/red star project/
 │   └── validate_*.py         # 离线验证（streaming=像素差分段 / sentence=VAD 整句 WER）
 ├── frontend/                 # Web 前端：产品名「无声之眼」，原生 JS 无构建；柔和界面风（light）
 │   ├── index.html / app.js   # 工作台（需登录）：摄像头/识别/LLM/结果/状态；WS + 历史写入
+│   ├── video.html / video.js # 视频识别页：上传/预览/模式/LLM/异步进度/分段结果
+│   ├── image.html / image.js # 图片识别页：上传/预览/静态词结果
 │   ├── login.html / login.js # 登录/注册页（公开）
 │   ├── history.html / history.js # 识别历史页（需登录）：查看/删除单条/清空全部
 │   ├── settings.html / settings.js # 设置页（需登录）：显示名称/修改密码
 │   ├── shell.js              # 公共顶栏：/api/auth/me 用户名 + 退出登录 + 401 跳登录
-│   ├── app.css               # 柔和界面风 token 与全部页面组件样式（Tabler 仅提供基础 reset/表单）
+│   ├── app.css               # 柔和界面风 token 与全部页面样式（含 .media-* 上传/进度/结果组件）
 │   └── vendor/               # Tabler v1.5.1 本地 vendor（MIT，含 LICENSE.tabler.txt）
 ├── config.yaml               # 运行期配置（权重路径、VAD/防抖、feed_stride、refine、storage.db_path/session_days）
 ├── data/                     # 本地 SQLite（data/app.db，账号/会话/历史，含密码摘要；gitignore 不入库）
 ├── start_server.py           # 一键启动（自签证书 + HTTPS），在仓库根目录
 ├── tests/                    # 回归测试（标准库 unittest，无新增依赖）
-│   └── test_refine_pipeline.py # LLM 修正 API Key 传递与降级行为
+│   ├── test_refine_pipeline.py # LLM 修正 API Key 传递与降级行为
+│   └── test_media.py         # 媒体识别校验/任务/槽位互斥/历史写入（27 项）
 ├── reference/                # 代码参考项目（只读，不修改）
 │   ├── wenet-main/           # 流式 ASR 生产框架
 │   ├── espnet-master/        # 流式 ASR 研究框架
@@ -291,6 +295,7 @@ CE-CSL 视频 → MediaPipe Hands 逐帧提取关键点 → .npy (每视频一�
 - 技术栈：FastAPI + WebSocket + 原生 JS（无构建工具）。依赖 fastapi/uvicorn/websockets + pyyaml/cryptography
 - **两条路互相独立**：整句走 RGB+TFNet，静态词走 YOLO 旁路；关键点主路（BiLSTM+CTC）仍未被 Web 端使用
 - **2026-12-14 产品化更新**：产品名「无声之眼」；前端按「柔和界面风」（light）重做；新增 4 个页面（`/login`、`/`、`/history`、`/settings`）与账号体系（注册/登录/退出/显示名/改密 + PBKDF2 + HttpOnly Cookie + 开放注册）、每用户识别历史（SQLite `data/app.db`）；页面路由/API/WS 均加登录保护；**WS 识别仍为进程级单会话**（第二会话 4409，避免帧串号）。界面清单/流程/上线边界见 `docs/permanent/UI_SPEC.md` 第 7 节（未做：邮箱验证、找回密码、管理后台、多用户并发识别等）
+- **2026-12-15 媒体识别**：新增 `/video`、`/image` 页面与导航（识别 / 视频 / 图片 / 历史 / 设置）；新增 `backend/media.py`，图片 `POST /api/media/image`（一次性静态词识别）、视频 `POST /api/media/video` + 任务轮询（验证 30s/100MB、整句/静态词、LLM 可选）；媒体任务与摄像头 WS 互斥；`tests/test_media.py` 27 项 + 原 9 项共 36 项通过；页面保持柔和界面风（桌面/390px 已截图验证）。详见 `UI_SPEC.md` 第 9 节。**部署待同步**：ECS 尚为旧版，需 SSH 可达后上传代码、安装 `python-multipart`、重启服务并把 nginx `client_max_body_size` 调到 ≥100m
 
 ## 工作流治理（防幻觉与决策一致性）
 

@@ -1,8 +1,8 @@
 # 无声之眼 · 前端界面与交互说明
 
 > 本文只描述**当前已经实现、可运行的界面与交互**，以代码为准（冲突裁决：代码 > CHANGELOG > 本文）。
-> 适用范围：`frontend/`（index/login/history/settings 页面、app/shell/login/history/settings 脚本、app.css）、`backend/main.py`、`backend/storage.py`、`config.yaml`。
-> 更新日期：2026-12-14。每新增页面 / 弹窗 / 路由 / API / WebSocket 消息类型，必须同步更新本文的清单、路由表与交互流程。
+> 适用范围：`frontend/`（index/login/history/settings/video/image 页面与各脚本、app.css）、`backend/main.py`、`backend/storage.py`、`backend/media.py`、`inference/static_yolo.py`（媒体一次性检测）、`config.yaml`。
+> 更新日期：2026-12-15。每新增页面 / 弹窗 / 路由 / API / WebSocket 消息类型，必须同步更新本文的清单、路由表与交互流程。
 
 ## 1. 界面清单与统计
 
@@ -10,14 +10,14 @@
 
 | 类型 | 数量 | 说明 |
 |---|---|---|
-| 独立页面（路由页面） | **4** | `/login` 登录/注册页（公开）；`/` 识别工作台（需登录）；`/history` 识别历史（需登录）；`/settings` 账号设置（需登录） |
+| 独立页面（路由页面） | **6** | `/login` 登录/注册页（公开）；`/` 识别工作台、`/video` 视频识别、`/image` 图片识别、`/history` 识别历史、`/settings` 账号设置（均需登录） |
 | 二级页面 / 子状态页 | 0 | 全部为独立路由页或同页子状态，无额外嵌套路由 |
-| Tab 视图 | **2 组（4 个）** | 登录页「登录 / 注册」；工作台「整句识别 / 静态词」 |
+| Tab / 模式切换 | **3 组（6 个）** | 登录页「登录 / 注册」；工作台「整句识别 / 静态词」；视频页「整句识别 / 静态词」 |
 | 自建弹窗 / 抽屉 / 浮层 | 0 | 无 modal / drawer / popover |
 | 浏览器原生对话框 | 2 | ① 摄像头启动失败 `alert(...)`；② 历史页「清空全部」`confirm(...)` |
 | 条件提示层（非独立页面） | 4 | 非 HTTPS 顶部提示条 `#https-banner`；后端状态徽标 `#back-hint`；模式提示 `#sent-hint`；摄像头未启动占位 `.video-placeholder` |
-| 其他状态标记 | 3 | `.live-badge`（摄像头运行中）、`.video-chip`（10fps·480p）、`.empty-hint`（结果/历史空态） |
-| 后端入口 | 见 2.3 | 4 个页面路由 + `/static/*` + `/health` + 10 个 `/api/*` + `WS /ws/recog` |
+| 其他状态标记 | 5 | `.live-badge`、`.video-chip`、`.empty-hint`（结果/历史/媒体空态）、`.media-progress`（视频任务进度）、`.upload-zone`（上传/拖拽区） |
+| 后端入口 | 见 2.3 | 6 个页面路由 + `/static/*` + `/health` + 13 个 `/api/*` + `WS /ws/recog` |
 
 ### 1.2 页面清单与结构
 
@@ -29,13 +29,15 @@
 | 识别工作台 | `/` → `frontend/index.html` + `shell.js` + `app.js` | 需登录；未登录 303 到 `/login` | 摄像头采集、整句/静态词识别、LLM 开关、结果卡片、状态条 |
 | 识别历史 | `/history` → `frontend/history.html` + `shell.js` + `history.js` | 需登录；未登录 303 到 `/login` | 查看当前账号的云端识别记录、删除单条、清空全部 |
 | 设置 | `/settings` → `frontend/settings.html` + `shell.js` + `settings.js` | 需登录；未登录 303 到 `/login` | 修改显示名称、修改密码 |
+| 视频识别 | `/video` → `frontend/video.html` + `shell.js` + `video.js` | 需登录；未登录 303 到 `/login` | 上传短视频，选择整句/静态词模式，查看进度与分段结果 |
+| 图片识别 | `/image` → `frontend/image.html` + `shell.js` + `image.js` | 需登录；未登录 303 到 `/login` | 上传单张手势图片，识别为静态词 |
 
-**公共顶部栏（`/`、`/history`、`/settings` 共用，`shell.js` 注入用户信息与退出逻辑）**
+**公共顶部栏（`/`、`/video`、`/image`、`/history`、`/settings` 共用，`shell.js` 注入用户信息与退出逻辑）**
 
 ```
 ┌ 顶部栏 .app-topbar ─────────────────────────────────────────────────┐
 │ 品牌（图标 + 无声之眼 + Silent Eye · 实时手语识别）                     │
-│ 导航 .app-nav：识别(/) · 历史(/history) · 设置(/settings)              │
+│ 导航 .app-nav：识别(/) · 视频(/video) · 图片(/image) · 历史(/history) · 设置(/settings) │
 │ 右侧操作（按页面）：[整句+静态词 标签] [WS 连接状态 #ws-dot/#ws-label]    │
 │                     [用户胶囊 #nav-user-name] [退出 #nav-logout]       │
 └──────────────────────────────────────────────────────────────────────┘
@@ -81,6 +83,13 @@
 - 个人资料 `#profile-form`：用户名（只读禁用）、显示名称、保存按钮、错误/成功提示；
 - 修改密码 `#password-form`：当前密码、新密码、确认新密码、更新按钮、错误/成功提示。
 
+**图片识别页 `/image` 结构**：顶部栏 → 页面头（「媒体识别 / 图片识别」+ 查看历史）→ 双列 `.media-workspace`（≤1024px 单列）：
+- 左卡片「上传图片」：`#image-dropzone` 点击/拖拽选择图片 → `#image-preview-wrap` 预览（JPG/PNG/WebP，≤10MB）、文件名/大小、换一张；`#image-submit` 识别手势；
+- 右卡片「识别结果」：初始空态 → 结果（`.media-result-hero` 词语 + 置信度 + 已保存到历史；无结果时提示未识别到手势）。
+**视频识别页 `/video` 结构**：顶部栏 → 页面头（「媒体识别 / 视频识别」+ 查看历史）→ 双列 `.media-workspace`（≤1024px 单列）：
+- 左卡片「上传视频」：`#video-dropzone` → `#video-preview-wrap` 预览（MP4/WebM/MOV，≤30 秒、≤100MB）、文件信息/时长、换一个视频；`#video-options` 模式切换 + LLM 开关/Key（仅整句模式可见）；`#video-submit` 开始识别；
+- 右卡片「识别结果」：空态 / `#video-progress` 进度条 / 结果列表（整句 `.sentence-card`、静态词 `.word-card`，带时间码）+ 汇总/已保存标记。
+
 ### 1.3 子状态（同页内视觉态，不是独立页面）
 
 | 维度 | 状态 | 触发方式 | 界面表现 |
@@ -101,6 +110,11 @@
 | 整句模型加载 | 加载中 / 已就绪 | 整句首帧后端下发 `error` | `#back-hint` 显示对应消息 |
 | 历史页 | 加载中 / 空态 / 有记录 / 错误 | 进入页面 fetch；删除/清空后刷新；请求失败 | 加载时列表为空；无记录显示 `#history-empty`（带「去识别」按钮）；有记录显示计数与「清空全部」可用；失败 `#history-msg` 显示错误 |
 | 设置页 | 已保存 / 错误 | 提交资料/密码 | `#profile-ok` / `#password-ok` 显示后 2.5s 隐藏；错误行内显示 |
+| 图片上传 | 未选择 / 已选择 / 校验失败 | 选择或拖入图片；`#image-input` change / drop | 空态显示上传区；已选显示预览、文件信息和「识别手势」；校验失败显示 `#image-error` |
+| 图片识别 | 识别中 / 有结果 / 无结果 / 失败 | 点击 `#image-submit` | 按钮禁用并显示「识别中…」；有词显示词+置信度+「已保存到历史」；无词/失败显示对应空态提示 |
+| 视频上传与模式 | 未选择 / 已选择 / 整句 / 静态词 | 选择视频、`#video-mode-sentence`/`#video-mode-static` | 已选显示预览+时长+模式栏；静态词隐藏 `#video-refine-block`；切换模式下一次任务生效 |
+| 视频任务 | 上传中 / 排队 / 运行 / 完成 / 失败 | `#video-submit` → `POST /api/media/video` 后轮询 | 显示 `#video-progress` 百分比和阶段文本；完成显示汇总+结果列表；无结果显示空态；失败显示 `#video-error` |
+| 视频 LLM 修正 | 关（默认）/ 开 | `#video-refine-toggle` change | 显示/隐藏并启用 `#video-refine-key`；key 存 sessionStorage；仅随本次任务提交，不写入历史/Cookie |
 | 全屏 | 开 / 关 | `#btn-fullscreen` | 浏览器 Fullscreen API；无额外页面状态 |
 
 ## 2. 界面之间关系（结构）
@@ -113,24 +127,27 @@
       │ 登录/注册成功（Set-Cookie rs_session）
       ▼
 （需登录，未登录访问均 303 → /login）
-├── /            识别工作台
+├── /            识别工作台（摄像头）
+├── /video       视频识别（上传视频 → 异步任务 → 结果；顶部栏导航「视频」）
+├── /image       图片识别（上传图片 → 静态词；顶部栏导航「图片」）
 ├── /history     识别历史（顶部栏导航「历史」）
 └── /settings    账号设置（顶部栏导航「设置」）
 ```
 
-- 顶部栏导航只在三个登录后页面出现，链接为 `/`、`/history`、`/settings`；当前页 `.nav-link.active`。
+- 顶部栏导航只在五个登录后页面出现，链接为 `/`、`/video`、`/image`、`/history`、`/settings`；当前页 `.nav-link.active`。
 - 所有页面共享视觉外壳（品牌、soft card、按钮、输入、弹窗/提示样式）；登录页不显示导航，只显示品牌。
 - 无侧边栏、无多级菜单、无前端路由库（不是 SPA；页面切换是浏览器整页跳转，由 FastAPI 返回对应 HTML / 303 重定向）。
 
 ### 2.2 关系说明（不是路由跳转的部分）
 
-- **页面内 Tab**：登录页「登录/注册」切换两个表单（`hidden`）；工作台「整句识别/静态词」切换两个结果列表（`hidden`）。均不刷新页面、不改 URL。
+- **页面内 Tab / 模式切换**：登录页「登录/注册」切换表单；工作台「整句识别/静态词」切换结果列表；视频页「整句识别/静态词」切换本次任务的识别模式。均不刷新页面、不改 URL。
 - **页面 ↔ 后端**：
-  - 页面 HTML：`GET /login`、`/`、`/history`、`/settings`（服务端按 Cookie 校验并 303 重定向）。
+  - 页面 HTML：`GET /login`、`/`、`/video`、`/image`、`/history`、`/settings`（服务端按 Cookie 校验并 303 重定向）。
   - 账号/历史数据：`fetch` JSON API（`/api/auth/*`、`/api/history*`），同源、携带 Cookie。
+  - 媒体数据：`fetch` multipart API（`/api/media/image` 同步、`/api/media/video` 异步任务 + 轮询），同源、携带 Cookie；视频任务只保存内存状态，处理后删除临时文件。
   - 识别流：只有一条 WebSocket 长连接 `/ws/recog` 承载帧、模式、配置、识别结果；需有效登录 Cookie。
   - `/health` 仅供运维/探针，页面不调用。
-- **共享脚本**：`shell.js` 在三个登录后页面加载，负责 `/api/auth/me` 填充 `#nav-user-name`、处理 `#nav-logout`，遇到 401 跳 `/login`。
+- **共享脚本**：`shell.js` 在五个登录后页面加载，负责 `/api/auth/me` 填充 `#nav-user-name`、处理 `#nav-logout`，遇到 401 跳 `/login`。
 - **弹窗归属**：无自建弹窗；原生 `alert` 由摄像头启动失败触发（工作台）；原生 `confirm` 由历史页「清空全部」触发。
 - **重连关系**：WS 断开不离开页面，2s 自动重连并补发 mode/config；但会话失效(4401)直接回 `/login`；单会话占用(4409)则继续重试（错误显示在 `#back-hint`）。摄像头流不因 WS 重连自动停止。
 
@@ -142,6 +159,8 @@
 |---|---|---|---|---|---|
 | `/login` | GET | `frontend/login.html` | 公开；已登录 303 → `/` | 无 | 登录/注册页 |
 | `/` | GET | `frontend/index.html` | 需登录 Cookie；未登录 303 → `/login` | 无 | 识别工作台 |
+| `/video` | GET | `frontend/video.html` | 需登录；未登录 303 → `/login` | 无 | 视频识别页 |
+| `/image` | GET | `frontend/image.html` | 需登录；未登录 303 → `/login` | 无 | 图片识别页 |
 | `/history` | GET | `frontend/history.html` | 需登录；未登录 303 → `/login` | 无 | 识别历史页 |
 | `/settings` | GET | `frontend/settings.html` | 需登录；未登录 303 → `/login` | 无 | 账号设置页 |
 | `/static/*` | GET | `frontend/` 静态目录 | 公开 | 路径 | `app.css`、各 `.js`、`vendor/tabler.min.css` 等 |
@@ -167,11 +186,19 @@
 | `/api/history/{item_id}` | DELETE | 需登录 | 路径 item_id | `200 {ok}`；`404` 不存在或不属于当前用户 |
 | `/api/history` | DELETE | 需登录 | — | `200 {ok,removed}`（清空当前用户全部历史） |
 
+**媒体识别 API（均需登录；与 WS 智能单会话/媒体槽位互斥）**
+
+| 路径 | 方法 | 权限 | 请求 / 参数 | 响应 / 错误 |
+|---|---|---|---|---|
+| `/api/media/image` | POST | 需登录 | multipart `file`（JPEG/PNG/WebP，≤10MB） | `200 {ok,word,conf,message,saved}`；`400` 解码失败；`413` 超限；`415` 类型不符；`409` 摄像头/其他媒体任务占用；`401` |
+| `/api/media/video` | POST | 需登录 | multipart `file`（video/* 或常见后缀，≤100MB、≤30 秒）、`mode=sentence|static`、`refine=0|1`、可选 `api_key` | `200 {ok,job_id}`；`400/413/415` 文件/时长/类型校验；`409` 占用；`401` |
+| `/api/media/video/{job_id}` | GET | 需登录（仅任务创建者） | 路径 job_id | `200 {ok,job}`；`404` 任务不存在或非本人；`401` |
+
 **WebSocket**
 
 | 路径 | 协议 | 权限 | 参数 | 说明 |
 |---|---|---|---|---|
-| `/ws/recog` | WebSocket | 需登录 Cookie；进程级同一时刻仅一个活跃识别会话 | 无 query | 上行 `frame` / `mode` / `config`；下行 `sentence` / `static_word` / `error`；未登录 close 4401；被占用 close 4409；模型未加载 close 1013 |
+| `/ws/recog` | WebSocket | 需登录 Cookie；进程级同一时刻仅一个活跃识别会话（WS 或媒体任务；媒体忙时也 close 4409） | 无 query | 上行 `frame` / `mode` / `config`；下行 `sentence` / `static_word` / `error`；未登录 close 4401；被占用 close 4409；模型未加载 close 1013 |
 
 > `getUserMedia` 需要安全上下文：浏览器仅在 **HTTPS 或 localhost** 允许摄像头。局域网 HTTP 页面会显示 `#https-banner`，且摄像头会被浏览器拦截。
 
@@ -322,9 +349,10 @@ flowchart TD
 
 ### 5.1 URL / query / params / 路由参数
 
-- 无路由参数、无 hash 路由；页面路径固定为 `/login`、`/`、`/history`、`/settings`。
+- 无路由参数、无 hash 路由；页面路径固定为 `/login`、`/`、`/video`、`/image`、`/history`、`/settings`。
 - 仅历史列表查询使用 query 参数 `limit`（默认 50，上限 200）；其他无 query。
 - 前端不读取 `/health`；不携带自定义鉴权头（使用浏览器自动携带的同源 Cookie）。
+- 媒体上传使用 `multipart/form-data`；`api_key` 只作为视频任务表单字段，服务端不写日志/不落库。
 
 ### 5.2 账号 API 请求/响应字段
 
@@ -356,6 +384,7 @@ flowchart TD
 ### 5.4 前端内存状态（无全局 store 框架）
 
 - 各页面脚本用 IIFE 隔离；`app.js` 为工作台模块级状态：`ws`、`stream`、`lastFrameTs`、`sentCount`、`recvCount`、`dropCount`、`sentenceCount`、`mode`（默认 `sentence`）、`refineOn`（默认 false）、`lastWord`/`lastWordTs`、`frameCanvas`/`frameCtx`。
+- `image.js`：`currentFile`、`objectUrl`、`busy`；`video.js`：`currentFile`、`objectUrl`、`mode`、`busy`、`pollTimer`、`pollStarted`、`pollFailures`。视频任务只通过 `job_id` 轮询状态，不保存到本地。
 - `shell.js`：仅负责用户显示名与退出；`login.js` / `history.js` / `settings.js` 各自维护局部状态；无跨页面共享内存（整页跳转重置）。
 
 ### 5.5 本地存储
@@ -363,7 +392,7 @@ flowchart TD
 | 存储 | key | 值 | 生命周期 | 说明 |
 |---|---|---|---|---|
 | Cookie | `rs_session` | 会话 token（服务端只存其 SHA-256） | 7 天（Max-Age）；登出/改密（其他会话）清除 | `HttpOnly; SameSite=Lax; Path=/`；HTTPS 时 Secure |
-| `sessionStorage` | `refine_key` | DeepSeek API Key 字符串 | 当前标签页会话 | 仅恢复输入框内容，开关仍默认关闭；不落库、不进历史 |
+| `sessionStorage` | `refine_key` | DeepSeek API Key 字符串 | 当前标签页会话 | 工作台与视频页共用；仅恢复输入框内容，开关仍默认关闭；不落库、不进历史 |
 | Cookie / localStorage / IndexedDB | — | — | — | 未使用其他持久化 |
 
 ### 5.6 服务端存储与共享状态
@@ -373,6 +402,7 @@ flowchart TD
 - 会话：`secrets.token_urlsafe(32)`；DB 存 token 的 SHA-256；查询时校验 `expires_at` 并清理过期行；改密保留当前会话、删除其他会话。
 - 历史隔离：所有查询/删除带 `user_id` 条件；删除他人条目返回 404；`words` 最多 50 项、每项 100 字符，`refined` 最多 500 字符。
 - **当前多用户限制**：推理线程、输入/输出队列、`_mode` / `_refine`、识别器状态是进程级全局的；因此 WS 层用 `_active_ws` 保证**同一时间只有一个活跃识别会话**，第二个已登录用户连接会收到 4409 提示并在其释放后可再连。账号、历史、设置页面可多用户并发使用。
+- **媒体识别状态（`backend/media.py`）**：图片/视频共享一个进程级媒体槽位 `_slot`，同一时刻只跑一个媒体任务；WS 与媒体任务互相拒绝（HTTP 409 / WS close 4409）。图片复用主 YOLO 的 `predict_once()`（无连续帧去抖）；视频任务在后台线程中使用独立的 `RealtimePipeline` / `StaticYOLO` 实例，避免与摄像头共享识别状态。任务表 `_jobs` 仅存内存（TTL 约 1 小时、最多 200 条，重启丢失），上传的临时文件在任务结束后删除；识别成功的结果自动写入当前用户的 `history`（句子/静态词）。视频静态词连续同一手势只输出一次，缺失约 2 个采样帧（0.2 秒）后再次出现同词才重新输出。
 - 登录限流：同 IP + 用户名 60 秒内失败 ≥5 次返回 429（进程内存字典，重启清空；不跨多进程共享）。
 
 ## 6. 视觉规范落地（柔和界面风，light / airy）
@@ -390,8 +420,9 @@ flowchart TD
 | 输入 | Mist 底 / 无描边 / 16px 圆角 / padding 14px 20px；focus 转白 + 4px 靛蓝 20% 外环 + `0 10px 26px` 14% 柔光；300ms | `.form-control.soft-input`、`.form-control.refine-key` |
 | Icon Chip | 圆形 40px（品牌/面板/用户头像）、56px（空态/占位/登录头）；主色 10% 底、主色图标；无边框无阴影 | `.brand-mark`、`.panel-icon`、`.empty-art`、`.placeholder-icon`、`.user-avatar` |
 | 新增页面组件 | 登录卡 `.auth-card`（居中、宽 460）；导航胶囊 `.nav-link.active`；历史卡 `.history-item`（Mist 底 20px 圆角）；设置双列 `.settings-grid`（≤1024px 单列）；错误 `.form-error`（浅粉底深玫红字）；成功 `.form-ok`（薄荷底深绿字） | `app.css` 对应区块 |
+| 媒体识别组件 | 双列 `.media-workspace`（上传卡 + 结果卡，≤1024px 单列）；上传/拖拽区 `.upload-zone`（Mist 底 20px 圆角、无描边、拖入态 3px 内环柔光）；图片/视频预览 `.media-preview-frame`；结果 Hero `.media-result-hero`；进度 `.media-progress-track/.media-progress-bar`；结果卡沿用 `.sentence-card` / `.word-card` | `image.html` / `video.html`、`app.css` 媒体识别页区块 |
 | 动效 | 卡片 hover 500ms；按钮 300ms；入场 `cardIn` 300ms；`prefers-reduced-motion` 关闭全部动画与位移 | `@keyframes cardIn/livePulse`、媒体查询 |
-| 响应式 | ≤1024px：工作区单列、设置单列、卡片 padding 24、视频框横幅、隐藏顶栏标签；≤640px：容器 16、卡片 20、主标题 28、模式 Tab 占满、顶栏换行（品牌/右侧/导航）、无横向溢出（实测 390px scrollWidth=390） | `@media (max-width: 1024px)` / `(max-width: 640px)` |
+| 响应式 | ≤1024px：工作区单列、设置单列、媒体页单列、卡片 padding 24、视频框横幅、隐藏顶栏标签；≤640px：容器 16、卡片 20、主标题 28、模式 Tab 占满、顶栏换行（品牌/右侧/导航）、无横向溢出（实测 390px scrollWidth=390） | `@media (max-width: 1024px)` / `(max-width: 640px)` |
 
 **偏离/说明**：Inter 字体未随仓库携带，按规范优先级回落到系统字体；不引入外部 CDN（局域网/平板离线可用）。Tabler 仅提供基础 reset / 表单样式，主题全部由 `app.css` 覆盖为柔和浅色。
 
@@ -400,13 +431,15 @@ flowchart TD
 **已具备**
 - 账号：开放注册（用户名+密码）、登录、退出、登录限流、显示名称修改、密码修改（其他设备会话失效）、PBKDF2 哈希、HttpOnly/SameSite Cookie。
 - 数据：每用户隔离的识别历史（查看、删除单条、清空全部），页面刷新后仍可查；SQLite 单文件存储（默认 `data/app.db`，已 gitignore）。
-- 访问控制：4 个页面路由守卫 + 10 个 API 鉴权 + WS 鉴权；所有用户数据接口按 user_id 隔离。
-- 识别：原有整句/静态词识别、LLM 开关、单会话保护（4409）。
+- 访问控制：6 个页面路由守卫 + 13 个 API 鉴权 + WS 鉴权；所有用户数据接口按 user_id 隔离。
+- 识别：摄像头整句/静态词、上传图片的静态词识别、上传视频的整句/静态词识别、LLM 开关、单会话/媒体槽位保护（4409/409）。
+- 媒体：图片 ≤10MB；视频 ≤30 秒、≤100MB；视频任务异步进度轮询；临时文件处理后删除；识别结果自动写历史。
 - 部署相关环境变量：`RS_DB_PATH`（数据库路径）、`RS_COOKIE_SECURE=1`（反向代理终止 TLS 时强制 Secure Cookie）、`DSH_DS_KEY`（服务端 LLM 默认 key）；`config.yaml` 的 `storage.db_path` / `storage.session_days`。
 
 **未做 / 已知边界（上线前按需补）**
 - 无邮箱/手机号验证、无找回密码、无账号注销/管理后台、无邀请码/关闭注册开关（当前任何能访问 `/login` 的人都能注册）。
 - 识别会话全局单槽位（第二个用户会收到 4409 重试）；无法同时多用户识别。账号/历史/设置可并发。
+- 媒体任务与摄像头 WS 互斥；同一时刻只有一个媒体任务；任务状态在进程内存，服务重启后丢失；视频上传依赖浏览器能读取视频元数据（不能播放的编码会在前端被拒绝）。
 - 无图形验证码、无 2FA、无审计日志、无会话管理页；登录限流为单进程内存计数。
 - 无 CSRF token（依赖 SameSite=Lax Cookie + JSON 同源请求；跨源带 JSON 会触发预检而本服务未开 CORS）；无 CSP/HSTS 响应头。
 - 历史写入由前端保存：网络失败/关闭页面时可能丢记录；无重试队列。历史无分页 UI（取最近 100 条）。
@@ -428,10 +461,14 @@ flowchart TD
 | `frontend/login.html` + `login.js` | 登录/注册页 | 两个 Tab 表单、客户端校验、`fetch` 到 `/api/auth/login|register`、错误显示 |
 | `frontend/history.html` + `history.js` | 识别历史页 | `GET/DELETE /api/history*`、列表渲染（textContent 防 XSS）、单条删除、confirm 清空、空态/错误态 |
 | `frontend/settings.html` + `settings.js` | 设置页 | `/api/auth/me` 加载资料、资料保存、密码修改、成功/错误提示 |
+| `frontend/video.html` + `video.js` | 视频识别页 | 选择/预览视频、模式与 LLM 选项、`POST /api/media/video`、轮询任务、进度/结果/错误态 |
+| `frontend/image.html` + `image.js` | 图片识别页 | 选择/拖拽图片、预览、`POST /api/media/image`、静态词结果/置信度/空态 |
 | `frontend/shell.js` | 公共顶栏逻辑 | `/api/auth/me` 填充用户名、401 跳登录、退出按钮 POST logout |
 | `frontend/app.css` | 全部视觉与组件样式 | `:root` token、`.soft-card`、`.btn.btn-soft-primary`、`.mode-switch`、`.sentence-card`、`.word-card`、新增 `.app-nav` / `.auth-*` / `.page-head` / `.history-*` / `.settings-*`、响应式与 reduced-motion |
 | `backend/main.py` | FastAPI 应用 | 页面路由与守卫、账号 API、历史 API、`/health`、`/static` 挂载、`ws_recog`（登录态 + `_active_ws` 单会话 + 识别循环）、登录限流 |
+| `backend/media.py` | 媒体识别服务层 | 上传校验、图片一次性识别、视频异步任务、槽位互斥、结果历史写入、任务 TTL、临时文件清理 |
 | `backend/storage.py` | SQLite 存储层 | `init_db / create_user / hash_password / verify_password / create_session / get_user_by_session / delete_other_sessions / add_history / list_history / delete_history / clear_history` |
+| `tests/test_media.py` + `tests/test_refine_pipeline.py` | 回归测试 | 媒体接口/任务/互斥/校验 + LLM key 透传；共 36 项 |
 | `config.yaml` | 运行配置 | `storage.db_path`、`storage.session_days` 及既有推理配置 |
 | `docs/permanent/CHANGELOG.md` | 决策记录 | 每次新增页面/接口的原因与验证输出 |
 
@@ -448,3 +485,58 @@ flowchart TD
 - 当前界面数量与权限口径以本文第 1、2 节为准；如后续提供 PRD / Figma，应先对照并更新本文。
 - 若未来要支持多用户同时识别：需要把推理状态从进程全局改为按会话隔离（模型共享、VAD/缓冲/解码状态独立，或每会话独立 worker），并移除 `_active_ws` 单槽位保护；届时更新第 5.6 节与第 7 节。
 - 若未来加邮箱验证/密码重置/管理员/关闭注册，请同步更新第 2.3 节路由表、第 3.2 节流程与第 7 节能力清单。
+
+## 9. 2026-12-15 追加：图片 / 视频识别（媒体识别）
+
+### 9.1 页面与导航
+
+- 顶部栏新增「视频」「图片」两项，与「识别」「历史」「设置」并列；未登录访问 `/video`、`/image` 仍 303 → `/login`。
+- `/image` 用于**单张图片**：上传 JPG/PNG/WebP（≤10MB）→ 一次性静态词识别，不做连续帧防抖；结果卡展示词、置信度、空态/错误态，并把识别到的词写入历史。
+- `/video` 用于**短视频**：上传 MP4/WebM/MOV（≤30 秒、≤100MB）→ 选择「整句识别 / 静态词」→ 异步任务；结果按视频时间码分条展示。整句模式可选 LLM 修正（Key 只随本次任务提交）。
+- 两个页面共用原顶部栏、`.soft-card`、`.page-head`、`.mode-switch`、`.empty-hint`、`.sentence-card`、`.word-card` 和 `app.css` token；整体仍为 light 柔和界面风。
+
+### 9.2 图片识别流程
+
+1. 选择/拖入图片 → 前端校验格式和大小（`image.js`）→ `URL.createObjectURL` 预览。
+2. 点击「识别手势」→ `POST /api/media/image`（multipart `file`）。
+3. 后端校验 → `_models["yolo"].predict_once(frame)`（无 15 帧去抖，置信度阈值 0.5）→ 有词则 `storage.add_history(user, "static", [word], "", conf, now)`。
+4. 响应 `{ok, word, conf, message, saved}`：有词显示 `.media-result-hero`（词 + 置信度 + 「已保存到历史」）；无词显示「没有识别到明确手势」；错误显示 `#image-error`。
+5. 异常：类型/解码 415/400、超限 413、摄像头会话占用 409、媒体任务占用 409、未登录 401（跳登录）。
+
+### 9.3 视频识别流程
+
+1. 选择视频 → 前端用临时 `<video>` 读取元数据并校验类型/大小/时长（不能读取的视频会被前端拦截；`mp4v` 等浏览器不支持的编码也会在这里提示换文件）。
+2. 点击「开始识别」→ `POST /api/media/video`（`file`、`mode`、`refine`、可选 `api_key`）→ 立即返回 `job_id`；前端开始每 800ms 轮询。
+3. 后端校验/保存临时文件 → `probe_video` 读取 duration/fps/frame_count（读不到时允许，但采样帧数封顶）→ 占用媒体槽位 → 启后台线程：
+   - 采样约 10fps（`step = max(1, round(fps/10))`）；
+   - 整句模式：独立 `RealtimePipeline(device="cuda:0", use_refine=False)`，`warmup()` → 逐帧 `feed(frame, refine, api_key)` → 末尾 `flush(...)`；结果含 `kind/ts/words/refined`；
+   - 静态词模式：独立 `StaticYOLO`，逐帧 `infer()`；同一词连续只输出一次，连续 2 个采样帧无词后再次出现同词才视为新手势；
+   - 每处理一帧更新 `progress/message`；结束时写历史、删除临时文件并释放槽位。
+4. 前端完成渲染：整句结果用 `.sentence-card`（词 chips、修正文本或「未修正」、`mm:ss · 第 N 句`），静态结果用 `.word-card`（词、置信度、`mm:ss`）；汇总显示「模式 · 时长 · 结果数」；`saved` 为 true 显示「已保存到历史」。
+5. 无结果/任务失败：结果区显示空态/失败提示，左卡错误区显示 `#video-error`；可换视频重试。任务内存状态 TTL 约 1 小时、上限 200 条，服务重启丢失。
+
+### 9.4 任务 GET 字段与约束
+
+`GET /api/media/video/{job_id}`（仅创建者可查）返回：
+
+```json
+{"ok": true, "job": {
+  "id": "uuid", "status": "queued|running|done|error",
+  "progress": 0, "message": "…", "mode": "sentence|static",
+  "duration": 12.3, "results": [], "error": "", "saved": false
+}}
+```
+
+- `sentence` 结果：`{kind:"sentence", ts:<毫秒(相对视频开头)>, words:[...], refined:"..."}`
+- `static` 结果：`{kind:"static", ts:<毫秒>, word:"...", conf:0.93}`
+- 上传限制：图片 ≤10MB；视频 ≤100MB、≤30 秒；`mode` 只允许 `sentence/static`；`refine` 接受 `1/true/yes/on`。
+- 并发：媒体槽位同一时刻只允许一个媒体任务/图片推理；存在摄像头 WS 时媒体接口返回 409；媒体任务进行中 WS 返回 4409。视频任务里 `api_key` 只进本次推理，不落库、不日志、不写历史。
+- 部署注意：生产 nginx 需要将 `client_max_body_size` 调到 ≥100m（本机测试直连 uvicorn 不受影响；ECS 当前配置待下次 SSH 可用时同步）。
+
+### 9.5 验证记录（2026-12-15）
+
+- `python -m py_compile backend/main.py backend/media.py backend/storage.py inference/static_yolo.py tests/test_media.py` 通过。
+- `python -m unittest discover -s tests -v`：**36 项全部通过**（`test_media.py` 27 项 + `test_refine_pipeline.py` 9 项）。
+- 本地临时端口 8011 真实 HTTP：注册/登录 → 图片上传（L1290 真图）返回 `word`/`conf`/`saved` → 4 秒 WebM 视频静态/整句任务均 `done` 并写历史。
+- Edge CDP 真实浏览器：图片页选图 → 预览 → 识别结果（「时间/时候」+ 92% + 已保存）；视频页选 WebM → 静态词结果 1 条（修正重复输出的去重）→ 进度条可见；整句模式渲染 `.sentence-card`；移动端 390px 两页均 `scrollWidth=390`、无横向溢出。
+- 截图存 `%TEMP%/media_test/shots/`（临时，不入库）。

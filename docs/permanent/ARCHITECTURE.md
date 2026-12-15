@@ -275,7 +275,8 @@ Phase 5 旁路 YOLO 静态手势权重已训好（L1290 mAP50=0.985），但主�
 实装文件布局（新代码放项目根目录，不混入 TFNet-main/）：
 
 ```
-backend/main.py               # FastAPI 页面守卫 + 账号/历史 API + WS 鉴权/单会话 + recog-infer 线程
+backend/main.py               # FastAPI 页面守卫 + 账号/历史/媒体 API + WS 鉴权/单会话 + recog-infer 线程
+backend/media.py              # 图片一次性识别 + 视频异步任务/进度/媒体槽位（2026-12-15）
 backend/storage.py            # SQLite（users/sessions/history）、PBKDF2 密码、会话 token 哈希
                               #   挂载 /static → frontend/（缺这行前端资源全 404，详见下方"已知限制"）
 inference/realtime_pipeline.py    # 整句主路入口（VAD→TFNet→可选 LLM）
@@ -284,6 +285,8 @@ inference/tfnet_recognizer.py     # TFNet 权重封装 + CTC 贪心解码
 inference/static_yolo.py          # 旁路静态词（35 类 + 防抖）
 inference/runtime_config.py       # config.yaml 加载 + 项目根推导
 frontend/index.html + app.js      # 工作台（需登录）：摄像头/识别/LLM/结果/状态 + 历史写入
+frontend/video.html + video.js    # 视频识别页（需登录）：上传/模式/LLM/附件进度/分段结果
+frontend/image.html + image.js    # 图片识别页（需登录）：上传/静态词结果
 frontend/login.html + login.js    # 登录/注册页（公开）
 frontend/history.html + history.js # 识别历史页（需登录）
 frontend/settings.html + settings.js # 设置页（需登录）：显示名称/修改密码
@@ -300,7 +303,7 @@ start_server.py                   # 一键启动（自签证书 + HTTPS），在
 ## WS 接口契约（实装）
 
 - **鉴权**：需有效 `rs_session` Cookie（HttpOnly）；未登录 → 下发 `error` 后 `close(4401)`，前端跳 `/login`，不重连。
-- **单会话**：推理状态为进程级全局，`_active_ws` 保证同一时刻仅一个活跃识别会话；被占用时下发 `error` 后 `close(4409)`。模型未加载则 `close(1013)`。
+- **单会话**：推理状态为进程级全局，`_active_ws` 保证同一时刻仅一个活跃识别会话；被占用（或媒体任务占用媒体槽位）时下发 `error` 后 `close(4409)`。模型未加载则 `close(1013)`。
 - **上行**：`WS /ws/recog`
   - `{type:"frame", data:"data:image/jpeg;base64,...", ts}` — 10fps，480p JPEG q0.6（实测 ~33KB/帧）
   - `{type:"mode", mode:"sentence"|"static"}` — 默认 `sentence`；模式按会话保持
@@ -318,6 +321,16 @@ start_server.py                   # 一键启动（自签证书 + HTTPS），在
 - **历史 API**：`GET/POST/DELETE /api/history`、`DELETE /api/history/{id}`，均按当前登录 user_id 隔离；记录由工作台前端在结果卡片入列时通过 `fetch` 写入（写入失败静默，不阻塞展示）。
 - **存储**：`backend/storage.py` + SQLite `data/app.db`（表 users / sessions / history）；`config.yaml` 的 `storage.db_path` / `storage.session_days`，可用 `RS_DB_PATH` 覆盖数据库路径。`data/` 已加入 .gitignore。
 - **多用户边界**：账号/历史/设置页面可多用户并发；**识别（WS）仍为全局单会话**（第二个连接 4409），因为推理线程/队列/识别器状态未按会话隔离。要真并发需重构推理会话状态。
+
+## 媒体识别（2026-12-15 追加：图片 / 视频）
+
+- **页面**：`/video`（上传视频 + 模式/LLM 选项 + 异步进度/分段结果）、`/image`（上传图片 + 一次性静态词识别）；顶部栏导航扩展为 `识别 / 视频 / 图片 / 历史 / 设置`，均需登录。
+- **API**：`POST /api/media/image`（multipart，JPEG/PNG/WebP ≤10MB，`predict_once` 无去抖，响应含 `saved`）；`POST /api/media/video`（multipart + `mode/refine/api_key`，≤100MB、≤30 秒，立即返回 `job_id`）；`GET /api/media/video/{job_id}`（仅创建者，返回状态/进度/结果/错误/`saved`）。页面与路由保护在 `backend/main.py`；识别业务在 `backend/media.py`。
+- **并发**：媒体任务共享一个进程级槽位，同一时刻只运行一个；WS 活跃时媒体接口 409，媒体槽位占用时 WS 返回 `close(4409)`。图片复用主 YOLO 的 `predict_once()`；视频整句/静态词分别建独立 `RealtimePipeline` / `StaticYOLO` 实例，避免与摄像头串状态。
+- **结果与历史**：整句结果 `kind="sentence"`（`ts` 为相对视频开头的毫秒数），静态结果 `kind="static"`；任务结束后把识别结果自动写入当前用户 `history`；临时视频文件处理后删除；任务状态仅内存（约 1 小时/200 条，重启丢失）。
+- **静态去重**：同一词连续输出只保留一次；连续约 2 个采样帧（0.2s）没有确认词后再次出现同词才作为新手势输出。
+- **部署依赖**：`requirements.txt` 增加 `python-multipart>=0.0.20`；生产 nginx 必须把 `client_max_body_size` 调到 ≥100m（原 16m），否则较大视频会在反代层被拒。
+- **验证**：新增 `tests/test_media.py` 27 项；与 LLM key 测试合计 36 项全部通过；本地 8011 真实 HTTP 与 Edge CDP 上传图片/视频（桌面/390px 移动）验证通过，详见 `UI_SPEC.md` 第 9 节与 `CHANGELOG.md`。
 
 ## 性能约束与实测（2026-09-17）
 
@@ -337,10 +350,10 @@ start_server.py                   # 一键启动（自签证书 + HTTPS），在
 
 - **前端资源必须挂静态目录**：`backend/main.py` 早期只注册 `GET /` 返回 index.html，导致 `/app.js` `/app.css` `/vendor/*` 全部 404 —— 浏览器里是**无样式且不连 WS 的空壳**，而 `GET /` 一直返回 200。现已 `app.mount("/static", StaticFiles(FRONTEND_DIR))`，页面引用走 `/static/...`。**验证前端不能只测根路径。**
 - **整句模式是"说完再出"**：VAD 需静默 20 帧（10fps 下 2s）判定句末，再加推理 22-128ms 与可选 LLM 联网时间 → 秒级延迟。前端用静态文案说明，不做假的逐字输出
-- **浏览器实测**：离线（20 条 dev，WER 52.99%、平均切句 2.0）与 WS 端到端（推真实视频帧收到 `sentence`）已验证；UI 用无头 Edge 截图确认渲染（1440×1000 / 820×1180 / 390×844）；2026-12-14 追加用 Edge CDP 实测登录页、DOM 登录、工作台、历史/设置页、显示名称保存与移动端无横向溢出。**真实摄像头画面与识别结果上屏仍需用户实测**。
+- **浏览器实测**：离线（20 条 dev，WER 52.99%、平均切句 2.0）与 WS 端到端（推真实视频帧收到 `sentence`）已验证；UI 用无头 Edge 截图确认渲染（1440×1000 / 820×1180 / 390×844）；2026-12-14 追加用 Edge CDP 实测登录页、DOM 登录、工作台、历史/设置页、显示名称保存与移动端无横向溢出；2026-12-15 追加图片/视频上传、任务轮询、静句/静态结果与移动端两页验证通过。**真实摄像头画面与真实连续手语视频的识别质量仍需用户实测**。
 - **LLM 修正默认关闭**：`text_refine.py` 用 DeepSeek 改写词序列，属 v1 约束（"不做语言模型校正"）之外的可选增强，默认不联网
 - `vendor/tabler.min.js`（83KB）当前未被引用，保留待后续使用 Tabler 交互组件
-- **账号系统边界**：开放注册（无邮箱验证/邀请码/关闭注册开关）、无找回密码/账号注销/管理后台、登录限流为单进程内存计数、无 CSRF token/CSP/HSTS；**识别 WS 全局单会话**（多用户仅账号/历史/设置可并发）。详见 `UI_SPEC.md` 第 7 节。
+- **账号系统边界**：开放注册（无邮箱验证/邀请码/关闭注册开关）、无找回密码/账号注销/管理后台、登录限流为单进程内存计数、无 CSRF token/CSP/HSTS；**识别 WS/媒体任务全局单槽位**（多用户仅账号/历史/设置/页面可并发）。详见 `UI_SPEC.md` 第 7、9 节。
 
 ## 平板/局域网访问（S1 已实现）
 

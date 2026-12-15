@@ -21,19 +21,29 @@ import os
 import queue
 import re
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import cv2
 import numpy as np
 
-from backend import storage
+from backend import media, storage
 from inference.runtime_config import cfg, path as cfg_path
 from inference.static_yolo import StaticYOLO
 from inference.realtime_pipeline import RealtimePipeline
@@ -426,6 +436,172 @@ async def api_clear_history(request: Request) -> dict:
     return {"ok": True, "removed": removed}
 
 
+# ---------------- 媒体文件识别（图片 / 视频） ----------------
+
+MEDIA_CAMERA_BUSY = "摄像头识别会话正在进行，请先停止后再上传文件"
+MEDIA_TASK_BUSY = "媒体识别任务进行中，请稍后再试"
+
+
+def _parse_bool(raw: object) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    return str(raw or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _media_http_error(exc: media.MediaError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+async def _read_upload_limited(upload: UploadFile, limit: int, detail: str) -> bytes:
+    declared = getattr(upload, "size", None)
+    if declared is not None and declared > limit:
+        raise HTTPException(status_code=413, detail=detail)
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(status_code=413, detail=detail)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _save_upload_limited(
+    upload: UploadFile, limit: int, detail: str, suffix: str
+) -> str:
+    declared = getattr(upload, "size", None)
+    if declared is not None and declared > limit:
+        raise HTTPException(status_code=413, detail=detail)
+    fd, path = tempfile.mkstemp(prefix="rs_video_", suffix=suffix)
+    total = 0
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise HTTPException(status_code=413, detail=detail)
+                fh.write(chunk)
+    except BaseException:
+        media.cleanup_temp(path)
+        raise
+    if total == 0:
+        media.cleanup_temp(path)
+        raise HTTPException(status_code=400, detail="上传的文件为空")
+    return path
+
+
+@app.post("/api/media/image")
+async def api_media_image(request: Request, file: UploadFile = File(...)) -> dict:
+    user = _require_user(request)
+    if _active_ws is not None:
+        raise HTTPException(status_code=409, detail=MEDIA_CAMERA_BUSY)
+    try:
+        media.validate_image_meta(
+            file.filename, file.content_type, getattr(file, "size", None)
+        )
+    except media.MediaError as exc:
+        raise _media_http_error(exc)
+    data = await _read_upload_limited(
+        file, media.MAX_IMAGE_BYTES, "图片大小不能超过 10MB"
+    )
+    if _active_ws is not None:
+        raise HTTPException(status_code=409, detail=MEDIA_CAMERA_BUSY)
+    if not media.try_acquire_slot():
+        raise HTTPException(status_code=409, detail=MEDIA_TASK_BUSY)
+    try:
+        if _models["yolo"] is None:
+            raise HTTPException(status_code=503, detail="识别模型尚未加载完成，请稍后再试")
+        result = await asyncio.to_thread(
+            media.recognize_image, data, user["id"], _models["yolo"]
+        )
+    except media.MediaError as exc:
+        raise _media_http_error(exc)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"[media] 图片识别失败: {type(exc).__name__}: {exc}", file=sys.stderr)
+        raise HTTPException(status_code=500, detail="图片识别失败，请稍后重试")
+    finally:
+        media.release_slot()
+    return result
+
+
+@app.post("/api/media/video")
+async def api_media_video(
+    request: Request,
+    file: UploadFile = File(...),
+    mode: str = Form("sentence"),
+    refine: str = Form("0"),
+    api_key: str = Form(""),
+) -> dict:
+    user = _require_user(request)
+    if _active_ws is not None:
+        raise HTTPException(status_code=409, detail=MEDIA_CAMERA_BUSY)
+    if media.is_busy():
+        raise HTTPException(status_code=409, detail=MEDIA_TASK_BUSY)
+    if mode not in ("sentence", "static"):
+        raise HTTPException(status_code=400, detail="mode 必须为 sentence 或 static")
+    try:
+        media.validate_video_meta(
+            file.filename, file.content_type, getattr(file, "size", None)
+        )
+    except media.MediaError as exc:
+        raise _media_http_error(exc)
+    refine_on = _parse_bool(refine)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in media.VIDEO_EXTS:
+        suffix = ".mp4"
+    temp_path = await _save_upload_limited(
+        file, media.MAX_VIDEO_BYTES, "视频大小不能超过 100MB", suffix
+    )
+    try:
+        try:
+            info = media.probe_video(temp_path)
+        except media.MediaError as exc:
+            raise _media_http_error(exc)
+        if _active_ws is not None:
+            raise HTTPException(status_code=409, detail=MEDIA_CAMERA_BUSY)
+        if not media.try_acquire_slot():
+            raise HTTPException(status_code=409, detail=MEDIA_TASK_BUSY)
+        try:
+            job_id = media.start_video_job(
+                user_id=user["id"],
+                temp_path=temp_path,
+                mode=mode,
+                refine=refine_on,
+                api_key=api_key,
+                duration=info["duration"],
+                frame_count=info["frame_count"],
+                fps=info["fps"],
+                start_wall_ms=int(time.time() * 1000),
+            )
+        except media.MediaError as exc:
+            media.release_slot()
+            raise _media_http_error(exc)
+        except Exception:
+            media.release_slot()
+            raise
+    except BaseException:
+        media.cleanup_temp(temp_path)
+        raise
+    return {"ok": True, "job_id": job_id}
+
+
+@app.get("/api/media/video/{job_id}")
+async def api_media_video_job(job_id: str, request: Request) -> dict:
+    user = _require_user(request)
+    job = media.get_job(job_id, user["id"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return {"ok": True, "job": job}
+
+
 # ---------------- 页面路由（登录保护） ----------------
 
 @app.get("/login")
@@ -447,6 +623,20 @@ async def settings_page(request: Request):
     if _current_user(request) is None:
         return RedirectResponse("/login", status_code=303)
     return FileResponse(FRONTEND_DIR / "settings.html")
+
+
+@app.get("/video")
+async def video_page(request: Request):
+    if _current_user(request) is None:
+        return RedirectResponse("/login", status_code=303)
+    return FileResponse(FRONTEND_DIR / "video.html")
+
+
+@app.get("/image")
+async def image_page(request: Request):
+    if _current_user(request) is None:
+        return RedirectResponse("/login", status_code=303)
+    return FileResponse(FRONTEND_DIR / "image.html")
 
 
 @app.on_event("startup")
@@ -499,6 +689,10 @@ async def ws_recog(ws: WebSocket) -> None:
     # 推理线程 / VAD / 模式 / refine 都是进程级单会话状态：同一时间只允许一个 WS 占用，
     # 否则两个用户的帧会混进同一个识别器，输出会串号。
     if _active_ws is not None:
+        await ws.send_json({"type": "error", "msg": "服务器当前正有识别会话在进行，请稍后再试"})
+        await ws.close(code=4409)
+        return
+    if media.is_busy():
         await ws.send_json({"type": "error", "msg": "服务器当前正有识别会话在进行，请稍后再试"})
         await ws.close(code=4409)
         return

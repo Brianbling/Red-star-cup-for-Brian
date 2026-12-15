@@ -90,6 +90,19 @@ class StaticYOLO:
             return self.names[cls_id], conf
         return None, None
 
+    def predict_once(self, frame_bgr) -> tuple[str | None, float | None]:
+        """单张图片的一次性检测：取最高置信度框，不做连续帧去抖。"""
+        result = self.model.predict(frame_bgr, verbose=False)[0]
+        boxes = result.boxes
+        if boxes is None or len(boxes) == 0:
+            return None, None
+        idx = int(boxes.conf.argmax().item())
+        conf = float(boxes.conf[idx].item())
+        if conf < self.conf_threshold:
+            return None, None
+        cls_id = int(boxes.cls[idx].item())
+        return self.names[cls_id], conf
+
     def reset(self) -> None:
         self._current_cls = None
         self._count = 0

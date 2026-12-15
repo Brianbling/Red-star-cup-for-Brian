@@ -731,3 +731,31 @@ Workflow（w7p1lwu5x，3 agent 分工）：
 - `python3 -m py_compile backend/main.py backend/storage.py inference/*.py src/*.py start_server.py tests/*.py`：通过。
 - `node --check frontend/*.js`：6 个 JS 文件全部通过。
 - 本机最小环境无 fastapi/torch/mediapipe/numpy，未做真实 DeepSeek 联网调用与真实 WS 端到端；已用 stub 单测锁定不联网分支。
+
+## 2026-12-15 — 新增图片 / 视频识别页面与媒体识别 API【完成】
+
+用户要求增加「视频和图片识别板块」，并要求前端风格与既有柔和界面风一致、页面逻辑自行规划。
+
+**页面规划**：
+- 顶部导航扩为「识别 / 视频 / 图片 / 历史 / 设置」；`/video`、`/image` 两个受保护独立页面（未登录 303 `/login`），复用公共顶部栏与 `shell.js`。
+- `/image`：双列「上传图片 + 识别结果」卡片；点击/拖拽 JPG/PNG/WebP（≤10MB）；`predict_once` 无连续帧去抖的静态词识别；显示词/置信度/空态，确认识别后自动写历史。
+- `/video`：双列「上传视频 + 识别结果」；MP4/WebM/MOV（≤30 秒、≤100MB）；整句/静态词模式切换；整句可填 LLM Key；异步任务进度条 + 按时间码排序的 `.sentence-card` / `.word-card` 结果；任务错误/无结果有独立状态。
+- 视觉：沿用 `:root` token、`.soft-card`、`.mode-switch`、`.empty-hint`、`.sentence-card`、`.word-card`；新增 `.media-workspace`、`.upload-zone`、`.media-preview-frame`、`.media-result-hero`、`.media-progress-*` 等柔和风组件；无 `1px solid`、无 emoji；≤1024px 单列，390px 无横向溢出。
+
+**后端**：
+- 新增 `backend/media.py`：图片/视频上传校验、图片一次性识别、视频异步任务（内存任务表 TTL 3600s/上限 200 条）、媒体槽位互斥、识别结果写历史、临时文件清理。
+- `backend/main.py`：新增 `/video`、`/image` 页面路由；`POST /api/media/image`、`POST /api/media/video`、`GET /api/media/video/{job_id}`；活跃摄像头 WS 或媒体槽位占用时返回 409；媒体忙时 WS 发 error + `close(4409)`。
+- `inference/static_yolo.py`：新增 `predict_once()`（取最高置信度框，阈值 0.5，不做连续帧防抖），原 `infer()` 不变。
+- 视频任务：整句模式独立 `RealtimePipeline`，静态模式独立 `StaticYOLO`；后台线程约 10fps 采样，逐帧更新进度；结果写历史；临时文件处理完删除；`api_key` 仅随本次任务传递、不落库/不日志。
+- 依赖：`requirements.txt` 增加 `python-multipart>=0.0.20`（本机实测 0.0.32）。
+- **静态词去重修正**：真实 4 秒静止视频测试发现原按 2 秒间隔会重复输出同一词；改为「连续同一词只输出一次，连续约 2 个采样帧（0.2s）无词后再次出现同词才视为新手势」，并同步更新测试期望。
+
+**测试与验证**：
+- 后端 agent 与本机复核：`python -m unittest discover -s tests -v` **36 项全部通过**（新增 `tests/test_media.py` 27 项 + 原 LLM key 测试 9 项）；`py_compile`、6 个前端 JS `node --check` 均通过。
+- 本地 8011 临时服务真实 HTTP：注册/登录 → 图片 L1290 真图返回 `word=时间/时候`、`conf≈0.92`、`saved=true` → 4 秒 WebM 视频静态模式只输出 1 条、整句模式任务 `done` 且写历史。
+- Edge CDP 真机交互：图片页选图→预览→识别→结果（含「已保存到历史」）；视频页选 WebM→静态词结果 1 条→进度条可见→整句模式渲染 `.sentence-card`；图片/视频页 1440×1000 桌面与 390×844 移动截图检查通过，`scrollWidth=innerWidth=390`。
+- 截图存 `%TEMP%/media_test/shots/`（临时，不入库）。
+
+**未完成/部署注意**：
+- 本次只改本地工作区并验证，服务端尚未同步（SSH 22 当前从执行机枪出口不可达；ECS 仍为旧版页面）。上线时需上传/部署新文件、安装 `python-multipart`、重启 `silenteye`，并把 nginx `client_max_body_size` 调到 ≥100m（原为 16m，会拦住较大视频）。
+- 视频任务每次新建模型实例，连续上传视频会重复加载 TFNet（约 10 秒）；任务结果仅内存，重启丢失；真实连续手语视频的识别质量未重新评测（本次只验证媒体链路）。
